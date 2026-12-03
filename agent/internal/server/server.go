@@ -24,6 +24,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/hasangenc0/bordo/agent/internal/chatstore"
+	"github.com/hasangenc0/bordo/agent/internal/harness"
+	"github.com/hasangenc0/bordo/agent/internal/mcpclient"
 	"github.com/hasangenc0/bordo/agent/internal/tools"
 )
 
@@ -47,6 +49,13 @@ type Server struct {
 	chats    *chatstore.Store
 	cpClient *tools.CPClient
 	runs     *runs
+
+	// The harness (ADR-0007): standing instructions, skills, MCP servers and sub-agents.
+	home      string
+	skills    *harness.Skills
+	memory    *harness.Memory
+	mcp       *mcpclient.Manager
+	subagents *harness.SubAgents
 
 	// Lazy LLM-config refresh: the agent may start before 'bordo setup'
 	// stores the key, and the key can change later. These let handleChat
@@ -118,6 +127,14 @@ func Run(ctx context.Context, cfg Config) error {
 
 	s.tools.Register(tools.WebSearchTool(os.Getenv("BORDO_SEARCH_URL"), s.searchKey))
 
+	s.mcp = mcpclient.NewManager(s.logger)
+	s.registerHarnessTools()
+	if err := s.mcp.LoadFile(filepath.Join(s.home, "mcp.json")); err != nil {
+		s.logger.Error("reading mcp.json", "error", err)
+	}
+	go s.mcp.Start(ctx)
+	defer s.mcp.Close()
+
 	// Remove checkouts of deleted projects and clean ones unused for 30 days.
 	go s.tools.Code.Janitor(ctx, 6*time.Hour, 30*24*time.Hour)
 
@@ -151,6 +168,8 @@ func Run(ctx context.Context, cfg Config) error {
 	s.router.Post("/mcp", s.handleMCP)
 	s.router.Post("/mcp/call", s.handleMCPCall)
 	s.router.Get("/mcp/tools", s.handleListTools)
+	s.router.Get("/mcp/servers", s.handleMCPServers)
+	s.router.Post("/mcp/servers/reload", s.handleMCPReload)
 	s.router.Post("/mcp/tools/{name}", s.handleCallTool)
 
 	// Chat persistence routes
@@ -647,4 +666,20 @@ func tokenOK(authHeader, queryToken, want string) bool {
 func safeEqual(got, want string) bool {
 	a, b := sha256.Sum256([]byte(got)), sha256.Sum256([]byte(want))
 	return subtle.ConstantTimeCompare(a[:], b[:]) == 1
+}
+
+// handleMCPServers reports the state of each configured MCP server: connected, failed (with the
+// error and the server's last stderr lines) or disabled.
+func (s *Server) handleMCPServers(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"servers": s.mcp.Status()})
+}
+
+// handleMCPReload re-reads mcp.json and reconnects.
+func (s *Server) handleMCPReload(w http.ResponseWriter, r *http.Request) {
+	if err := s.mcp.LoadFile(filepath.Join(s.home, "mcp.json")); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	s.mcp.Reload(context.WithoutCancel(r.Context()))
+	writeJSON(w, http.StatusOK, map[string]any{"servers": s.mcp.Status()})
 }

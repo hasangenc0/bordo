@@ -63,3 +63,13 @@ To allow an internal package mirror, set `BORDO_SANDBOX_ALLOW_CIDRS="10.0.0.5/32
 The container holds `NET_ADMIN` only so the entrypoint can do this; commands run as unprivileged
 users under `no-new-privileges`. For stronger isolation of untrusted code, run Docker with gVisor
 (`runsc`) or Sysbox as the runtime.
+
+### Chat workspaces
+
+The agent's `bash`, `read`, `write`, `edit`, `glob` and `grep` tools work in one persistent directory
+per chat, on the `sessions` volume (`/sessions/<chat id>`). `bash` runs in the sandbox container
+under the same egress policy and as one reserved unprivileged user, one command at a time; whatever
+a command starts is stopped when it returns. The agent process writes the same directories with
+mode 0777/0666 so both sides can change each other's files, so treat the volume as scratch space
+and keep secrets out of it. Directories idle for `BORDO_SANDBOX_SESSION_TTL` (default 336h, 14 days)
+are deleted.

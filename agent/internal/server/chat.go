@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
-	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
+	"github.com/hasangenc0/bordo/agent/internal/harness"
+	"github.com/hasangenc0/bordo/agent/internal/tools"
 )
 
 // handleChat serves one WebSocket client. The connection only carries frames: the work a message
@@ -115,38 +117,58 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 
 		// The stored history is authoritative: another connection may have run the previous turn,
 		// and this connection's in-memory session would not have its reply.
-		history := session.ToLLMMessages()
-		if chatID != "" && s.chats != nil {
-			if msgs, err := s.chats.GetMessages(r.Context(), chatID); err == nil {
-				history = history[:0]
-				for _, m := range msgs {
-					if m.Role == "user" || m.Role == "assistant" {
-						history = append(history, LLMMessage{Role: m.Role, Content: m.Content})
-					}
-				}
-			}
-		}
+		history := s.history(r.Context(), chatID, session, userContent)
 
 		r2.attach(sub)
-		go s.runTurn(ctx, r2, chatID, session, history, userContent)
+		go s.runTurn(ctx, r2, chatID, runKey, session, history, userContent)
 	}
+}
+
+// history is the model transcript for a chat: the stored user messages and, for each assistant
+// turn, the structured messages that produced the reply (tool calls and results included). Turns
+// stored before transcripts existed fall back to their plain text.
+func (s *Server) history(ctx context.Context, chatID string, session *Session, userContent string) []harness.Message {
+	if chatID != "" && s.chats != nil {
+		if turns, err := s.chats.GetTurns(ctx, chatID); err == nil {
+			var out []harness.Message
+			for _, t := range turns {
+				switch {
+				case t.Role == "assistant" && t.TurnJSON != "":
+					if m := harness.Unmarshal(t.TurnJSON); len(m) > 0 {
+						out = append(out, m...)
+						continue
+					}
+					out = append(out, harness.Message{Role: "assistant", Text: t.Content})
+				case t.Role == "user" || t.Role == "assistant":
+					out = append(out, harness.Message{Role: t.Role, Text: t.Content})
+				}
+			}
+			return harness.Repair(out)
+		}
+	}
+	return harness.Repair(append(session.Transcript(), harness.Message{Role: "user", Text: userContent}))
 }
 
 // runTurn runs one agent turn to completion, independent of any connection. Everything the user
 // should see goes through run.emit, which both streams it to attached clients and keeps it for
 // clients that connect later.
-func (s *Server) runTurn(ctx context.Context, r *run, chatID string, session *Session, history []LLMMessage, userContent string) {
+func (s *Server) runTurn(ctx context.Context, r *run, chatID, runKey string, session *Session, history []harness.Message, userContent string) {
 	defer s.runs.end(r)
 
-	persist := func(reply string) {
-		if reply == "" {
+	// persist stores the visible reply and the structured turn behind it.
+	persist := func(reply string, turn []harness.Message) {
+		if reply == "" && len(turn) == 0 {
 			return
 		}
+		if reply == "" {
+			reply = "(the agent worked but wrote no reply)"
+		}
 		session.AddMessage("assistant", reply)
+		session.AppendTranscript(history[len(history)-1:], turn)
 		if chatID != "" && s.chats != nil {
 			pctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			_ = s.chats.AppendMessage(pctx, chatID, "assistant", reply)
+			_ = s.chats.AppendTurn(pctx, chatID, reply, harness.Marshal(turn))
 		}
 	}
 	finish := func() {
@@ -159,81 +181,35 @@ func (s *Server) runTurn(ctx context.Context, r *run, chatID string, session *Se
 	// Pick up a key configured after startup (e.g. via 'bordo setup').
 	s.refreshModelProvider()
 
-	if s.llm.Token == "" {
-		reply := fmt.Sprintf("(no model provider configured — run 'bordo setup' to set the DeepSeek key; received: %q)", userContent)
+	prov, why := s.newProvider("")
+	if prov == nil {
+		reply := fmt.Sprintf("%s; received: %q", strings.TrimSuffix(strings.TrimPrefix(why, "("), ")"), userContent)
+		reply = "(" + reply + ")"
 		r.emit(WSFrame{Type: "message", Role: "assistant", Content: reply})
-		persist(reply)
+		persist(reply, nil)
 		finish()
 		return
 	}
 
-	// Build the tools list from the registry.
-	allTools := s.tools.List()
-	llmTools := make([]LLMTool, 0, len(allTools))
-	for _, t := range allTools {
-		schema := t.Schema
-		if schema == nil {
-			schema = map[string]any{"type": "object", "properties": map[string]any{}}
-		}
-		llmTools = append(llmTools, LLMTool{Name: t.Name, Description: t.Description, InputSchema: schema})
-	}
-
 	var fullReply string
-	_, loopErr := s.llm.RunAgentLoop(
-		ctx,
-		history,
-		llmTools,
-		func(ctx context.Context, name string, input map[string]any) (any, error) {
-			tool := s.tools.Get(name)
-			if tool == nil {
-				return nil, fmt.Errorf("unknown tool: %s", name)
-			}
-			if tool.ApprovalSummary != nil {
-				if aerr := s.requestApproval(ctx, name, actionKindFromTool(name), tool.ApprovalSummary(input), input, func(ev ActionEvent) { r.emit(ev) }); aerr != nil {
-					r.emit(WSFrame{Type: "tool_result", ToolName: name, Error: aerr.Error()})
-					return nil, aerr
-				}
-			}
-			result, err := tool.Call(ctx, input)
-			trf := WSFrame{Type: "tool_result", ToolName: name}
-			if err != nil {
-				trf.Error = err.Error()
-			} else if raw, ok := result.(json.RawMessage); ok {
-				var decoded any
-				if json.Unmarshal(raw, &decoded) == nil {
-					trf.Data = decoded
-				} else {
-					trf.Data = string(raw)
-				}
-			} else {
-				trf.Data = result
-			}
-			r.emit(trf)
-			if tool.ApprovalSummary != nil {
-				return result, err // its approval card already showed the outcome
-			}
-			// Emit action event after tool execution.
-			r.emit(ActionEvent{
-				Type:         "action",
-				ActionID:     uuid.New().String(),
-				ActionKind:   actionKindFromTool(name),
-				ActionTarget: actionTargetFromInput(input),
-				ActionStatus: "auto_approved",
-				ActionTs:     time.Now().UnixMilli(),
-			})
-			return result, err
-		},
-		func(text string) {
+	events := harness.Events{
+		Text: func(text string) {
 			r.emit(WSFrame{Type: "message", Role: "assistant", Content: text})
 			if fullReply != "" {
 				fullReply += "\n\n" // keep text from separate model turns apart in saved history
 			}
 			fullReply += text
 		},
-		func(name string, input map[string]any) {
-			r.emit(WSFrame{Type: "tool_call", ToolName: name, Input: input})
+		ToolCall: func(c harness.ToolCall) {
+			r.emit(WSFrame{Type: "tool_call", ToolName: c.Name, Input: c.Input})
 		},
-	)
+		Usage: func(u harness.Usage) {
+			s.logger.Debug("model usage", "chat", chatID, "in", u.InputTokens, "out", u.OutputTokens, "cache_read", u.CacheReadTokens, "cache_write", u.CacheWriteTokens)
+		},
+		Compacted: func(note string) { s.logger.Info("context compacted", "chat", chatID, "note", note) },
+	}
+	ctx = harness.WithEvents(tools.ContextWithSession(ctx, workspaceID(chatID, runKey)), events)
+	added, loopErr := s.buildAgent(r, prov, events).Run(ctx, history)
 
 	switch {
 	case ctx.Err() != nil:
@@ -253,15 +229,19 @@ func (s *Server) runTurn(ctx context.Context, r *run, chatID string, session *Se
 		if fullReply != "" {
 			fullReply += "\n\n"
 		}
-		persist(fullReply + note)
+		persist(fullReply+note, append(added, harness.Message{Role: "assistant", Text: note}))
 	case loopErr != nil:
 		s.logger.Error("agent loop error", "error", loopErr)
 		r.emit(WSFrame{Type: "error", Content: "model error: " + loopErr.Error()})
-		if fullReply != "" {
-			persist(fullReply + "\n\n(interrupted by a model error; the user may ask to continue)")
+		if fullReply != "" || len(added) > 0 {
+			note := "(interrupted by a model error; the user may ask to continue)"
+			if fullReply != "" {
+				fullReply += "\n\n"
+			}
+			persist(fullReply+note, append(added, harness.Message{Role: "assistant", Text: note}))
 		}
 	default:
-		persist(fullReply)
+		persist(fullReply, added)
 	}
 	finish()
 }

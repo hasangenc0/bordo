@@ -44,6 +44,25 @@ func Open(path string) (*Store, error) {
 }
 
 func migrate(db *sql.DB) error {
+	if err := migrateTables(db); err != nil {
+		return err
+	}
+	// turn_json holds the structured model transcript of an assistant turn (tool calls and their
+	// results), so a later message sees what the tools returned, not only the final prose. Older
+	// databases get the column added.
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('chat_messages') WHERE name = 'turn_json'`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		if _, err := db.Exec(`ALTER TABLE chat_messages ADD COLUMN turn_json TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func migrateTables(db *sql.DB) error {
 	_, err := db.Exec(`
 		CREATE TABLE IF NOT EXISTS chat_sessions (
 			id         TEXT PRIMARY KEY,
@@ -125,6 +144,46 @@ func (s *Store) AppendMessage(ctx context.Context, sessionID, role, content stri
 	_, err = s.db.ExecContext(ctx,
 		`UPDATE chat_sessions SET updated_at = datetime('now') WHERE id = ?`, sessionID)
 	return err
+}
+
+// AppendTurn stores an assistant message together with the model transcript of the turn that
+// produced it (opaque JSON owned by the caller).
+func (s *Store) AppendTurn(ctx context.Context, sessionID, content, turnJSON string) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO chat_messages (session_id, role, content, turn_json) VALUES (?, 'assistant', ?, ?)`,
+		sessionID, content, turnJSON)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx,
+		`UPDATE chat_sessions SET updated_at = datetime('now') WHERE id = ?`, sessionID)
+	return err
+}
+
+// Turn is one stored message with its model transcript, if it has one.
+type Turn struct {
+	Role     string
+	Content  string
+	TurnJSON string
+}
+
+// GetTurns returns the chat's messages in order, with the model transcripts of assistant turns.
+func (s *Store) GetTurns(ctx context.Context, sessionID string) ([]Turn, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT role, content, turn_json FROM chat_messages WHERE session_id = ? ORDER BY id`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Turn
+	for rows.Next() {
+		var t Turn
+		if err := rows.Scan(&t.Role, &t.Content, &t.TurnJSON); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) GetMessages(ctx context.Context, sessionID string) ([]ChatMessage, error) {
@@ -212,8 +271,8 @@ func (s *Store) Fork(ctx context.Context, srcID, newID string, n int) (*ChatSess
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO chat_messages (session_id, role, content, created_at)
-		 SELECT ?, role, content, created_at FROM chat_messages WHERE session_id = ? AND id < ? ORDER BY id`,
+		`INSERT INTO chat_messages (session_id, role, content, turn_json, created_at)
+		 SELECT ?, role, content, turn_json, created_at FROM chat_messages WHERE session_id = ? AND id < ? ORDER BY id`,
 		newID, srcID, cut); err != nil {
 		return nil, err
 	}

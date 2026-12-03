@@ -65,6 +65,10 @@ type Config struct {
 	// SharedTmp lists world-writable directories outside the scratch copy (tmpfs mounts) where
 	// commands may leave files; teardown removes the slot user's files from them.
 	SharedTmp []string
+	// SessionRoot holds the persistent per-chat directories behind /session/exec. Empty disables
+	// sessions. SessionTTL is how long an unused session is kept (default 14 days).
+	SessionRoot string
+	SessionTTL  time.Duration
 }
 
 // Request is the body of POST /exec.
@@ -92,6 +96,9 @@ type Server struct {
 
 	mu     sync.Mutex
 	active map[string]bool // scratch directories of runs in progress
+
+	// sessionSem lets one persistent-session command run at a time (see session.go).
+	sessionSem chan struct{}
 }
 
 // New returns a sandbox Server.
@@ -100,7 +107,7 @@ func New(cfg Config) *Server {
 	if n <= 0 {
 		n = 2
 	}
-	s := &Server{cfg: cfg, slots: make(chan int, n), busy: make([]sync.Mutex, n), active: map[string]bool{}}
+	s := &Server{cfg: cfg, slots: make(chan int, n), busy: make([]sync.Mutex, n), active: map[string]bool{}, sessionSem: make(chan struct{}, 1)}
 	for i := 0; i < n; i++ {
 		s.slots <- i
 	}
@@ -126,7 +133,7 @@ func (s *Server) Prepare() error {
 			log.Printf("bordo-sandbox: dependency cache unavailable, runs will not share one: %v", err)
 		}
 	}
-	return nil
+	return s.prepareSessions()
 }
 
 func (s *Server) prepareCache() error {
@@ -179,6 +186,7 @@ func (s *Server) Janitor(ctx context.Context, interval, cacheEvery time.Duration
 			return
 		case <-t.C:
 			s.sweep()
+			s.sweepSessions()
 			if time.Since(lastTrim) >= cacheEvery {
 				s.TrimCaches()
 				lastTrim = time.Now()
@@ -198,13 +206,21 @@ func (s *Server) TrimCaches() {
 		if !s.busy[i].TryLock() {
 			continue
 		}
-		s.trimCache(i)
+		s.trimCache(filepath.Join(s.cfg.CacheDir, "slot-"+strconv.Itoa(i)), s.slotUID(i))
 		s.busy[i].Unlock()
+	}
+	// The session user's cache, unless a session command is using it right now.
+	select {
+	case s.sessionSem <- struct{}{}:
+		if dir := s.sessionCacheDir(); s.sessionsEnabled() && dir != "" {
+			s.trimCache(dir, s.sessionUID())
+		}
+		<-s.sessionSem
+	default:
 	}
 }
 
-func (s *Server) trimCache(slot int) {
-	dir := filepath.Join(s.cfg.CacheDir, "slot-"+strconv.Itoa(slot))
+func (s *Server) trimCache(dir string, uid int) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -229,7 +245,7 @@ func (s *Server) trimCache(slot int) {
 		if total <= s.cfg.CacheMaxBytes {
 			break
 		}
-		if err := s.removeTree(p.path, s.slotUID(slot)); err != nil {
+		if err := s.removeTree(p.path, uid); err != nil {
 			log.Printf("bordo-sandbox: trimming cache %s: %v", p.path, err)
 			continue
 		}
@@ -283,6 +299,8 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "ok") })
 	mux.HandleFunc("/exec", s.handleExec)
+	mux.HandleFunc("/session/exec", s.handleSessionExec)
+	mux.HandleFunc("/session/delete", s.handleSessionDelete)
 	return mux
 }
 

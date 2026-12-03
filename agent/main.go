@@ -22,9 +22,9 @@ func main() {
 
 func rootCmd() *cobra.Command {
 	var (
-		port      int
-		apiKey    string
-		logLevel  string
+		port     int
+		apiKey   string
+		logLevel string
 	)
 
 	cmd := &cobra.Command{
@@ -34,9 +34,6 @@ func rootCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if apiKey == "" {
 				apiKey = os.Getenv("DEEPSEEK_API_KEY")
-			}
-			if apiKey == "" {
-				apiKey = os.Getenv("ANTHROPIC_API_KEY")
 			}
 			if apiKey == "" {
 				apiKey = os.Getenv("BORDO_AGENT_API_KEY")
@@ -54,7 +51,7 @@ func rootCmd() *cobra.Command {
 	}
 
 	cmd.Flags().IntVar(&port, "port", 7402, "HTTP port")
-	cmd.Flags().StringVar(&apiKey, "api-key", "", "LLM API key (or set DEEPSEEK_API_KEY)")
+	cmd.Flags().StringVar(&apiKey, "api-key", "", "DeepSeek/OpenAI-compatible API key (or set DEEPSEEK_API_KEY); Anthropic uses ANTHROPIC_API_KEY")
 	cmd.Flags().StringVar(&logLevel, "log-level", "info", "log level: debug|info|warn|error")
 	return cmd
 }

@@ -3,6 +3,8 @@ package server
 import (
 	"sync"
 	"time"
+
+	"github.com/hasangenc0/bordo/agent/internal/harness"
 )
 
 // Message is a single chat turn.
@@ -14,9 +16,26 @@ type Message struct {
 
 // Session holds the message history for one chat session.
 type Session struct {
-	ID       string
-	messages []Message
-	mu       sync.Mutex
+	ID         string
+	messages   []Message
+	transcript []harness.Message // the model's view, for chats that are not stored
+	mu         sync.Mutex
+}
+
+// Transcript returns a copy of the model transcript kept for this connection.
+func (s *Session) Transcript() []harness.Message {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]harness.Message(nil), s.transcript...)
+}
+
+// AppendTranscript records a finished turn: the user message that started it and what the agent
+// added.
+func (s *Session) AppendTranscript(user []harness.Message, turn []harness.Message) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.transcript = append(s.transcript, user...)
+	s.transcript = append(s.transcript, turn...)
 }
 
 func (s *Session) AddMessage(role, content string) {
@@ -35,20 +54,6 @@ func (s *Session) Messages() []Message {
 	defer s.mu.Unlock()
 	out := make([]Message, len(s.messages))
 	copy(out, s.messages)
-	return out
-}
-
-// ToLLMMessages converts the session history to chat message format.
-// Only user and assistant turns with string content are included.
-func (s *Session) ToLLMMessages() []LLMMessage {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]LLMMessage, 0, len(s.messages))
-	for _, m := range s.messages {
-		if m.Role == "user" || m.Role == "assistant" {
-			out = append(out, LLMMessage{Role: m.Role, Content: m.Content})
-		}
-	}
 	return out
 }
 

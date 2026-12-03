@@ -32,6 +32,12 @@ func main() {
 	gid, _ := strconv.Atoi(env("BORDO_SANDBOX_GID", "10000"))
 	parallel, _ := strconv.Atoi(env("BORDO_SANDBOX_PARALLEL", "2"))
 	cacheMB, _ := strconv.Atoi(env("BORDO_SANDBOX_CACHE_MAX_MB", "3072"))
+	// A Go duration such as 72h; the default is 14 days.
+	sessionTTL, err := time.ParseDuration(env("BORDO_SANDBOX_SESSION_TTL", "336h"))
+	if err != nil || sessionTTL <= 0 {
+		fmt.Fprintln(os.Stderr, "bordo-sandbox: BORDO_SANDBOX_SESSION_TTL must be a duration such as 336h")
+		os.Exit(1)
+	}
 	cfg := sandbox.Config{
 		WorkspaceRoot:  env("BORDO_WORKSPACE", "/data/workspaces"),
 		WorkRoot:       env("BORDO_SANDBOX_WORK", "/work"),
@@ -42,6 +48,8 @@ func main() {
 		MaxParallel:    parallel,
 		CacheMaxBytes:  int64(cacheMB) << 20,
 		SharedTmp:      []string{"/tmp", "/dev/shm", "/dev/mqueue"},
+		SessionRoot:    env("BORDO_SANDBOX_SESSIONS", "/sessions"),
+		SessionTTL:     sessionTTL,
 	}
 	if !cfg.DropPrivileges {
 		fmt.Fprintln(os.Stderr, "bordo-sandbox: not running as root, commands will run as this user")
