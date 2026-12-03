@@ -21,18 +21,21 @@
 #   deploy/cloudflare/setup.sh
 #
 # Optional: CF_ACCOUNT_ID, CF_ZONE_ID (auto-detected when unambiguous), BORDO_TUNNEL_NAME (default
-# bordo), BORDO_ENV_FILE (default deploy/bordo/.env), CF_SESSION_DURATION (default 24h),
-# CF_TOKEN_DURATION (service token lifetime, default 8760h = 1 year), --rotate-token, --dry-run.
+# bordo), BORDO_DIR_CONF (the directory holding bordo.conf, default deploy/bordo), BORDO_BIN (the bordo
+# CLI, default 'bordo'), CF_SESSION_DURATION (default 24h), CF_TOKEN_DURATION (service token lifetime,
+# default 8760h = 1 year), --rotate-token, --dry-run.
 #
-# Writes CLOUDFLARE_TUNNEL_TOKEN, BORDO_CF_ACCESS_CLIENT_ID and BORDO_CF_ACCESS_CLIENT_SECRET to the env
-# file (mode 600). The API token itself is only used here and never stored.
+# Stores CLOUDFLARE_TUNNEL_TOKEN, BORDO_CF_ACCESS_CLIENT_ID and BORDO_CF_ACCESS_CLIENT_SECRET in the
+# Infisical project Bordo uses (through 'bordo secrets set'); nothing is written to a file. The
+# Cloudflare API token itself is only used here and never stored. Run 'bordo secrets init' first.
 set -euo pipefail
 
 API="${CF_API_BASE:-https://api.cloudflare.com/client/v4}"
 TUNNEL_NAME="${BORDO_TUNNEL_NAME:-bordo}"
 SESSION_DURATION="${CF_SESSION_DURATION:-24h}"
 TOKEN_DURATION="${CF_TOKEN_DURATION:-8760h}"
-ENV_FILE="${BORDO_ENV_FILE:-$(cd "$(dirname "$0")/.." && pwd)/bordo/.env}"
+CONF_DIR="${BORDO_DIR_CONF:-$(cd "$(dirname "$0")/.." && pwd)/bordo}"
+BORDO_BIN="${BORDO_BIN:-bordo}"
 ROTATE=0
 DRY=0
 for a in "$@"; do
@@ -49,6 +52,8 @@ info() { echo "▸ $*" >&2; }
 
 command -v jq   >/dev/null || die "jq is required (apt install jq / brew install jq)"
 command -v curl >/dev/null || die "curl is required"
+command -v "$BORDO_BIN" >/dev/null || die "the bordo CLI is required to store the tokens (set BORDO_BIN, or see install-cli.sh)"
+[ -f "$CONF_DIR/bordo.conf" ] || die "$CONF_DIR/bordo.conf not found: run 'bordo secrets init' first (docs/guides/secrets.md)"
 : "${CF_API_TOKEN:?set CF_API_TOKEN (see the header of this script for the permissions it needs)}"
 : "${BORDO_CONSOLE_HOST:?set BORDO_CONSOLE_HOST, e.g. bordo.example.com}"
 : "${BORDO_API_HOST:?set BORDO_API_HOST, e.g. bordo-api.example.com}"
@@ -132,10 +137,10 @@ done
 
 # ── service token (machines) ────────────────────────────────────────────────────────────────────
 SVC_NAME="bordo-machines"
-existing_id=""
-[ -f "$ENV_FILE" ] && existing_id=$(grep -E '^BORDO_CF_ACCESS_CLIENT_ID=' "$ENV_FILE" | cut -d= -f2- || true)
-existing_secret=""
-[ -f "$ENV_FILE" ] && existing_secret=$(grep -E '^BORDO_CF_ACCESS_CLIENT_SECRET=' "$ENV_FILE" | cut -d= -f2- || true)
+# What is stored already (empty when not stored yet).
+get_secret() { "$BORDO_BIN" secrets get "$1" --dir "$CONF_DIR" 2>/dev/null || true; }
+existing_id=$(get_secret BORDO_CF_ACCESS_CLIENT_ID)
+existing_secret=$(get_secret BORDO_CF_ACCESS_CLIENT_SECRET)
 
 svc=$(cf GET "/accounts/$ACCOUNT/access/service_tokens" | jq -c --arg n "$SVC_NAME" '[.[]|select(.name==$n)][0] // empty')
 if [ -z "$svc" ]; then
@@ -144,7 +149,7 @@ if [ -z "$svc" ]; then
   CLIENT_ID=$(echo "$svc" | jq -r '.client_id // "dry-run"'); CLIENT_SECRET=$(echo "$svc" | jq -r '.client_secret // "dry-run"')
   SVC_ID=$(echo "$svc" | jq -r '.id // "dry-run"')
 elif [ "$ROTATE" = 1 ] || [ -z "$existing_secret" ] || [ "$existing_id" != "$(echo "$svc" | jq -r .client_id)" ]; then
-  # A secret is only ever shown once, at creation; without it in the env file the only option is a new one.
+  # A secret is only ever shown once, at creation; without it in the secret store the only option is a new one.
   info "Rotating service token '$SVC_NAME' (the previous secret stops working)"
   SVC_ID=$(echo "$svc" | jq -r .id)
   rot=$(cf POST "/accounts/$ACCOUNT/access/service_tokens/$SVC_ID/rotate")
@@ -188,30 +193,26 @@ upsert_app "$BORDO_CONSOLE_HOST" "Bordo console" "$P_PEOPLE" '{}'
 # Machines get a plain 401 instead of a login redirect.
 upsert_app "$BORDO_API_HOST" "Bordo API" "$P_MACHINES" '{"service_auth_401_redirect":true}'
 
-# ── write the env file ──────────────────────────────────────────────────────────────────────────
-if [ "$DRY" = 1 ]; then info "dry-run: not writing $ENV_FILE"; exit 0; fi
-set_env() { # key value
-  local key="$1" val="$2" tmp
-  tmp=$(mktemp)
-  if [ -f "$ENV_FILE" ]; then grep -v "^${key}=" "$ENV_FILE" > "$tmp" || true; fi
-  printf '%s=%s\n' "$key" "$val" >> "$tmp"
-  (umask 077; cat "$tmp" > "$ENV_FILE"); rm -f "$tmp"; chmod 600 "$ENV_FILE"
+# ── store the tokens ────────────────────────────────────────────────────────────────────────────
+if [ "$DRY" = 1 ]; then info "dry-run: not storing anything"; exit 0; fi
+store() { # name value: the value goes over stdin, never on a command line
+  printf '%s' "$2" | "$BORDO_BIN" secrets set "$1" --dir "$CONF_DIR" >/dev/null || die "could not store $1"
 }
-mkdir -p "$(dirname "$ENV_FILE")"
-set_env CLOUDFLARE_TUNNEL_TOKEN "$TUNNEL_TOKEN"
-set_env BORDO_CF_ACCESS_CLIENT_ID "$CLIENT_ID"
-set_env BORDO_CF_ACCESS_CLIENT_SECRET "$CLIENT_SECRET"
+info "Storing the tokens in Infisical"
+store CLOUDFLARE_TUNNEL_TOKEN "$TUNNEL_TOKEN"
+store BORDO_CF_ACCESS_CLIENT_ID "$CLIENT_ID"
+store BORDO_CF_ACCESS_CLIENT_SECRET "$CLIENT_SECRET"
 
 cat >&2 <<EOF
 
-Done. Written to $ENV_FILE (mode 600).
+Done. The tokens are stored in Infisical (nothing was written to disk).
 
   1. Start the tunnel (this is the only thing that needs to reach out; no inbound ports):
-       docker compose --profile cloudflare up -d
+       docker compose --env-file $CONF_DIR/bordo.conf -f $CONF_DIR/docker-compose.yml --profile cloudflare up -d
   2. Console:  https://$BORDO_CONSOLE_HOST   (Cloudflare emails a one-time code to the allowed addresses)
   3. CLI, from your machine:
        export BORDO_CF_ACCESS_CLIENT_ID=$CLIENT_ID
-       export BORDO_CF_ACCESS_CLIENT_SECRET=<from $ENV_FILE>
+       export BORDO_CF_ACCESS_CLIENT_SECRET=\$(bordo secrets get BORDO_CF_ACCESS_CLIENT_SECRET)
        bordo config set server https://$BORDO_API_HOST
   4. Nodes: add the same two variables and BORDO_CP_URL=https://$BORDO_API_HOST to the install-node.sh command.
 

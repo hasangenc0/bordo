@@ -1,0 +1,37 @@
+# bordo.conf: NON-SECRET settings for the stack. Pass it to Compose with
+#   docker compose --env-file bordo.conf up -d
+# It must never contain a secret. 'bordo secrets init' writes this file for you; the secrets themselves
+# (tokens, passwords, API keys) live in Infisical, and the one credential that unlocks them is the
+# file secrets/infisical_client_secret (mode 0400). See docs/guides/secrets.md.
+
+# ── Infisical (required) ─────────────────────────────────────────────────────
+# INFISICAL_PROJECT_ID=
+# INFISICAL_CLIENT_ID=            # the machine identity's client id (not secret)
+# INFISICAL_ENVIRONMENT=prod
+# INFISICAL_SITE_URL=https://app.infisical.com   # https://eu.infisical.com, or your self-hosted URL
+
+# ── Network ──────────────────────────────────────────────────────────────────
+# Interface the published ports bind to. 127.0.0.1 (default) keeps them off the internet; Docker
+# bypasses ufw, so 0.0.0.0 is public. Use a Tailscale IP, or the 'tls' profile + BORDO_DOMAIN.
+# BIND_ADDR=127.0.0.1
+# BORDOD_PORT=7401
+# AGENT_PORT=7402
+# CONSOLE_PORT=3000
+# BORDO_DOMAIN=bordo.example.com
+
+# ── Images (override to pin a version) ───────────────────────────────────────
+# BORDOD_IMAGE=ghcr.io/hasangenc0/bordod:latest
+# AGENT_IMAGE=ghcr.io/hasangenc0/bordo-agent:latest
+# CONSOLE_IMAGE=ghcr.io/hasangenc0/bordo-console:latest
+# SANDBOX_IMAGE=ghcr.io/hasangenc0/bordo-sandbox:latest
+# CLOUDFLARED_IMAGE=ghcr.io/hasangenc0/bordo-cloudflared:latest
+
+# ── Agent ────────────────────────────────────────────────────────────────────
+# Model choice only; the API keys are secrets and live in Infisical (/agent).
+# BORDO_ANTHROPIC_MODEL=claude-sonnet-5-5   # claude-opus-5-5 for the hardest work
+# BORDO_SUBAGENT_MODEL=claude-haiku-5-5     # a cheaper model for sub-agents (optional)
+# BORDO_LLM_EFFORT=                         # low | medium | high | xhigh | max
+# BORDO_SANDBOX_ALLOW_CIDRS=10.0.0.5/32     # let the code sandbox reach an internal mirror
+
+# ── Other ────────────────────────────────────────────────────────────────────
+# BORDO_GITHUB_CLIENT_ID=         # OAuth App client id for "Connect GitHub" (public, not secret)

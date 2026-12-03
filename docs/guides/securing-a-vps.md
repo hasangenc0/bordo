@@ -29,9 +29,9 @@ Alternatives, if you do not use Cloudflare:
     bordo setup --server http://localhost:7401
 
 **Tailscale or WireGuard.** Install Tailscale on the VPS and your devices, then set
-`BIND_ADDR=<the VPS's tailscale IP>` in `.env`. Nothing is reachable from the public internet.
+`BIND_ADDR=<the VPS's tailscale IP>` in `bordo.conf`. Nothing is reachable from the public internet.
 
-**HTTPS on a domain (Caddy profile).** Point `<domain>` and `api.<domain>` at the VPS, then in `.env`:
+**HTTPS on a domain (Caddy profile).** Point `<domain>` and `api.<domain>` at the VPS, then in `bordo.conf`:
 
     BORDO_DOMAIN=bordo.example.com
 
@@ -48,7 +48,9 @@ Tailscale IP, not a tunnel.
 - `ufw default deny incoming`, allow only 22 (and 80/443 if you use the TLS profile).
 - `unattended-upgrades` for security patches.
 - CrowdSec or fail2ban for SSH.
-- Keep `deploy/bordo/.env` at mode 600.
+- Secrets are in Infisical, not on disk: see [secrets.md](secrets.md). Keep `deploy/bordo/secrets/` at
+  mode 0700 (it holds the one bootstrap credential) and give the VPS a **read-only** Infisical identity.
+  `bordo.conf` must never contain a secret.
 - If you ever ran an older version with port 7401 reachable from the internet, rotate the GitHub
   login and the console password: `GET /github/token` used to answer without authentication.
 
@@ -59,7 +61,7 @@ its entrypoint installs an egress policy that rejects private, link-local, CGNAT
 destinations: the Docker host and gateway, other containers, your LAN or VPC, and the cloud metadata
 service at `169.254.169.254`. If the rules cannot be installed the container exits rather than run open.
 
-To allow an internal package mirror, set `BORDO_SANDBOX_ALLOW_CIDRS="10.0.0.5/32"` in `.env`.
+To allow an internal package mirror, set `BORDO_SANDBOX_ALLOW_CIDRS="10.0.0.5/32"` in `bordo.conf`.
 The container holds `NET_ADMIN` only so the entrypoint can do this; commands run as unprivileged
 users under `no-new-privileges`. For stronger isolation of untrusted code, run Docker with gVisor
 (`runsc`) or Sysbox as the runtime.

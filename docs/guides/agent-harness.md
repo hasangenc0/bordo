@@ -7,9 +7,10 @@ are one skill among others. Design: [ADR-0007](../architecture/ADR-0007-general-
 
 ## Pick a model
 
-Set `ANTHROPIC_API_KEY` in `deploy/bordo/.env` and restart. The default model is `claude-sonnet-5-5`;
+Store the key in Infisical and restart the agent:
+`printf '%s' "$KEY" | bordo secrets set ANTHROPIC_API_KEY` (see [secrets.md](secrets.md)). The default model is `claude-sonnet-5-5`;
 set `BORDO_ANTHROPIC_MODEL=claude-opus-5-5` for the hardest work, `BORDO_SUBAGENT_MODEL` for a cheaper
-sub-agent model, and `BORDO_LLM_EFFORT` (`low` to `max`) to trade depth for cost. Without an Anthropic
+sub-agent model, and `BORDO_LLM_EFFORT` (`low` to `max`) to trade depth for cost (all in `bordo.conf`). Without an Anthropic
 key the agent uses the DeepSeek (or other OpenAI-compatible) endpoint from `bordo setup`;
 `BORDO_LLM_PROVIDER=openai` forces that even when both are set. DeepSeek's reasoning output is passed
 back on tool turns, as its API requires.
@@ -51,8 +52,10 @@ Create `mcp.json` in the agent's data directory (`/data/mcp.json` in the compose
 }
 ```
 
-`${VAR}` comes from the agent's environment, so secrets stay in `.env` (add the variable to the
-`bordo-agent` service's `environment`). Check state with `GET /mcp/servers` on the agent and re-read
+`${VAR}` comes from the agent's environment, so tokens stay in Infisical: store it under `/agent`
+(`bordo secrets set GITHUB_MCP_TOKEN --path /agent`) and declare it in
+`deploy/bordo/schemas/agent.env.schema` (two lines, see the example at the bottom of that file), then
+restart the agent. Check state with `GET /mcp/servers` on the agent and re-read
 the file with `POST /mcp/servers/reload`.
 
 - Tools that are not marked read-only by their server ask for your approval on every call. A server

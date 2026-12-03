@@ -6,7 +6,8 @@ The quickest way to run the full Bordo platform on any machine with Docker.
 
 - Docker 24+ with Compose v2 (`docker compose version`)
 - Git
-- A Cloudflare AI Gateway token (`CF_API_TOKEN`) for the AI agent
+- An [Infisical](https://infisical.com) project (cloud or self-hosted) and a Universal Auth machine
+  identity: Bordo keeps no secrets in a `.env` file, see [docs/guides/secrets.md](../../docs/guides/secrets.md)
 
 ## Rancher Desktop
 
@@ -27,13 +28,13 @@ Bordo works with [Rancher Desktop](https://rancherdesktop.io/) instead of Docker
 # 1. Clone
 git clone https://github.com/bordo-io/bordo && cd bordo
 
-# 2. Configure
-cp deploy/bordo/.env.example deploy/bordo/.env
-# Edit deploy/bordo/.env — set CF_API_TOKEN and BORDO_SECRET_KEY
+# 2. Set up secrets: generates the tokens, stores them in Infisical, and writes
+#    bordo.conf (non-secret settings) and secrets/infisical_client_secret (mode 0400)
+bordo secrets init
 
 # 3. Build and start
 cd deploy/bordo
-docker compose up --build
+docker compose --env-file bordo.conf up --build
 ```
 
 Open the console at **http://localhost:3000**.
@@ -51,7 +52,7 @@ Open the console at **http://localhost:3000**.
 Adds VictoriaMetrics, Loki, Tempo, and OTel Collector:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.observability.yml up --build
+docker compose --env-file bordo.conf -f docker-compose.yml -f docker-compose.observability.yml up --build
 ```
 
 Ports: VictoriaMetrics `:8428`, Loki `:3100`, Tempo `:3200`, OTel OTLP HTTP `:4318`.
@@ -125,3 +126,16 @@ docker compose logs -f bordod
 docker compose logs -f bordo-agent
 docker compose logs -f bordo-console
 ```
+
+## Secrets
+
+Every container starts under [Varlock](https://varlock.dev): `bordo-entrypoint` renders the service's
+schema (`schemas/<service>.env.schema`, bind-mounted read-only so you can edit it without rebuilding)
+and `varlock run` fetches that service's secrets from Infisical, then starts the process with them in
+its environment. A container sees only its own paths (`/shared`, plus `/console`, `/agent` or
+`/cloudflared`).
+
+- `bordo.conf` holds non-secret settings only (see `bordo.conf.example`).
+- `secrets/infisical_client_secret` is the one secret on the host (mode 0400, never commit it).
+- Containers need Infisical to be reachable when they start. If it is not, they refuse to start.
+- Tests that need no Docker or network: `sh test-entrypoint.sh` and `sh schemas/test.sh`.

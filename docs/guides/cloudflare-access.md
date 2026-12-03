@@ -25,10 +25,10 @@ tokens and console password stay in place behind it as a second layer.
        deploy/cloudflare/setup.sh
 
    It creates the tunnel, its routes, the DNS records, the service token, two Access policies and two
-   Access apps, then writes `CLOUDFLARE_TUNNEL_TOKEN` and the service token into `deploy/bordo/.env`
-   (mode 600). Re-running is safe; `--dry-run` shows what it would do, `--rotate-token` issues a new
+   Access apps, then stores `CLOUDFLARE_TUNNEL_TOKEN` and the service token in Infisical
+   (`bordo secrets set`; nothing is written to disk; run `bordo secrets init` first, see [secrets.md](secrets.md)). Re-running is safe; `--dry-run` shows what it would do, `--rotate-token` issues a new
    machine secret. The API token is only used by the script.
-3. Start the tunnel: `docker compose --profile cloudflare up -d`.
+3. Start the tunnel: `docker compose --env-file deploy/bordo/bordo.conf -f deploy/bordo/docker-compose.yml --profile cloudflare up -d`.
 4. Tell Bordo its public API address so join commands use it: `bordo config set base_url https://bordo-api.example.com`.
 5. Close ports 80 and 443 (and anything but SSH) in your firewall and the provider's cloud firewall.
 
@@ -39,7 +39,7 @@ tokens and console password stay in place behind it as a second layer.
 **CLI:**
 
     export BORDO_CF_ACCESS_CLIENT_ID=<client id>
-    export BORDO_CF_ACCESS_CLIENT_SECRET=<client secret>      # from deploy/bordo/.env
+    export BORDO_CF_ACCESS_CLIENT_SECRET=$(bordo secrets get BORDO_CF_ACCESS_CLIENT_SECRET)
     bordo config set server https://bordo-api.example.com
 
 (or store them with `bordo config set cf_access_client_id ...` / `cf_access_client_secret ...`). The CLI

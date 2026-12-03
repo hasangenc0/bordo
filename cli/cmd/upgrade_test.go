@@ -23,6 +23,17 @@ func fakeDocker(t *testing.T, psOutput string) (calls func() string) {
 	return func() string { b, _ := os.ReadFile(log); return string(b) }
 }
 
+// withSecrets gives dir what 'bordo secrets init' leaves behind: bordo.conf and the bootstrap secret.
+func withSecrets(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.WriteFile(confPath(dir), []byte("INFISICAL_PROJECT_ID=p\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeClientSecret(dir, "client-secret"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func managedDir(t *testing.T) string {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
@@ -33,6 +44,7 @@ func managedDir(t *testing.T) string {
 	if err := os.WriteFile(filepath.Join(dir, "docker-compose.yml"), []byte("services: {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	withSecrets(t, dir)
 	return dir
 }
 
@@ -70,6 +82,7 @@ func TestUpgradeOfAnExplicitDirIsNotBlockedByItsOwnStack(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(other, "docker-compose.yml"), []byte("services: {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	withSecrets(t, other)
 	calls := fakeDocker(t, otherStack)
 
 	if err := upgradeStack(other, false); err != nil {
@@ -80,28 +93,30 @@ func TestUpgradeOfAnExplicitDirIsNotBlockedByItsOwnStack(t *testing.T) {
 	}
 }
 
-func TestUpgradeBackfillsConsolePasswordOnlyInExistingEnv(t *testing.T) {
+func TestUpgradeNeedsSecretsSetUpAndNeverCreatesAnEnv(t *testing.T) {
 	managedDir(t)
-	withEnv := t.TempDir()
-	withoutEnv := t.TempDir()
-	for _, d := range []string{withEnv, withoutEnv} {
-		_ = os.WriteFile(filepath.Join(d, "docker-compose.yml"), []byte("services: {}\n"), 0o644)
-	}
-	_ = os.WriteFile(filepath.Join(withEnv, ".env"), []byte("BORDO_INTERNAL_TOKEN=abc\n"), 0o600)
-	fakeDocker(t, "")
+	bare := t.TempDir()
+	_ = os.WriteFile(filepath.Join(bare, "docker-compose.yml"), []byte("services: {}\n"), 0o644)
+	calls := fakeDocker(t, "")
 
-	if err := upgradeStack(withEnv, false); err != nil {
-		t.Fatal(err)
+	err := upgradeStack(bare, false)
+	if err == nil || !strings.Contains(err.Error(), "bordo secrets init") {
+		t.Fatalf("want a pointer to 'bordo secrets init', got %v", err)
 	}
-	if pw := readEnvValue(filepath.Join(withEnv, ".env"), "BORDO_CONSOLE_PASSWORD"); len(pw) < 32 {
-		t.Errorf("password not added to existing .env (got %q)", pw)
+	if got := calls(); got != "" {
+		t.Errorf("must not pull or start anything, but ran:\n%s", got)
 	}
 
-	if err := upgradeStack(withoutEnv, false); err != nil {
+	// Once set up it upgrades, passing bordo.conf to compose, and still creates no .env.
+	withSecrets(t, bare)
+	if err := upgradeStack(bare, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(withoutEnv, ".env")); !os.IsNotExist(err) {
-		t.Error("must not create a .env where there was none")
+	if !strings.Contains(calls(), "--env-file "+confPath(bare)) {
+		t.Errorf("compose was not given bordo.conf:\n%s", calls())
+	}
+	if _, err := os.Stat(filepath.Join(bare, ".env")); !os.IsNotExist(err) {
+		t.Error("must not create a .env")
 	}
 }
 
@@ -122,6 +137,7 @@ func TestUpgradeLeavesHandManagedComposeFileAlone(t *testing.T) {
 	other := t.TempDir()
 	orig := []byte("services: {}\n")
 	_ = os.WriteFile(filepath.Join(other, "docker-compose.yml"), orig, 0o644)
+	withSecrets(t, other)
 	fakeDocker(t, "")
 	if err := upgradeStack(other, false); err != nil {
 		t.Fatal(err)

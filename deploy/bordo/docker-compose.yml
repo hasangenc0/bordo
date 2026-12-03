@@ -23,16 +23,23 @@ services:
       - BORDO_VM_URL=http://victoriametrics:8428
       - BORDO_LOKI_URL=http://loki:3100
       - BORDO_TEMPO_URL=http://tempo:3200
-      - BORDO_AUTH_TOKEN=${BORDO_INTERNAL_TOKEN:?BORDO_INTERNAL_TOKEN must be set; without it the API would be open}
+      # BORDO_AUTH_TOKEN (the admin token) is fetched from Infisical at start; see docs/guides/secrets.md.
+      - INFISICAL_SITE_URL=${INFISICAL_SITE_URL:-https://app.infisical.com}
+      - INFISICAL_PROJECT_ID=${INFISICAL_PROJECT_ID:?run 'bordo secrets init' to set up secrets}
+      - INFISICAL_ENVIRONMENT=${INFISICAL_ENVIRONMENT:-prod}
+      - INFISICAL_CLIENT_ID=${INFISICAL_CLIENT_ID:?run 'bordo secrets init' to set up secrets}
       # OAuth App client id for "Connect GitHub" in the console (Device Flow enabled).
       - BORDO_GITHUB_CLIENT_ID=${BORDO_GITHUB_CLIENT_ID:-}
       # - BORDO_BASE_URL=${BORDO_BASE_URL}
-      # - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY}
       # - BORDO_REGISTRY=${BORDO_REGISTRY}
     mem_limit: 256m
     memswap_limit: 256m
+    secrets:
+      - infisical_client_secret
     volumes:
       - bordod-data:/data
+      # The schema stays editable on the host: add a secret by adding a line and restarting, no rebuild.
+      - ./schemas/bordod.env.schema:/etc/bordo/service.env.schema:ro
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:7401/healthz"]
       interval: 10s
@@ -52,17 +59,18 @@ services:
     environment:
       - BORDO_AGENT_PORT=7402
       - BORDO_CP_URL=http://bordod:7401
-      - BORDO_TOKEN=${BORDO_INTERNAL_TOKEN:?BORDO_INTERNAL_TOKEN must be set}
-      - BORDO_AGENT_TOKEN=${BORDO_AGENT_TOKEN:-${BORDO_INTERNAL_TOKEN}}
-      # - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY}
+      # BORDO_TOKEN, BORDO_AGENT_TOKEN and the model keys come from Infisical at start.
+      - INFISICAL_SITE_URL=${INFISICAL_SITE_URL:-https://app.infisical.com}
+      - INFISICAL_PROJECT_ID=${INFISICAL_PROJECT_ID:?run 'bordo secrets init' to set up secrets}
+      - INFISICAL_ENVIRONMENT=${INFISICAL_ENVIRONMENT:-prod}
+      - INFISICAL_CLIENT_ID=${INFISICAL_CLIENT_ID:?run 'bordo secrets init' to set up secrets}
       - BORDO_CHAT_DB=/data/agent-chats.db
       - BORDO_WORKSPACE=/data/workspaces
       - BORDO_SANDBOX_URL=http://bordo-sandbox:7403
       - BORDO_SESSIONS=/sessions
       # The agent's own files: AGENT.md (standing instructions), skills/, mcp.json (MCP servers).
       - BORDO_HOME=/data
-      # Model: Anthropic when ANTHROPIC_API_KEY is set, otherwise the DeepSeek key from 'bordo setup'.
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      # Model: Anthropic when ANTHROPIC_API_KEY exists in Infisical (/agent), otherwise the DeepSeek key from 'bordo setup'.
       - BORDO_ANTHROPIC_MODEL=${BORDO_ANTHROPIC_MODEL:-}
       - BORDO_SUBAGENT_MODEL=${BORDO_SUBAGENT_MODEL:-}
       - BORDO_LLM_EFFORT=${BORDO_LLM_EFFORT:-}
@@ -71,8 +79,12 @@ services:
       - sandbox
     mem_limit: 512m
     memswap_limit: 512m
+    secrets:
+      - infisical_client_secret
     volumes:
       - agent-data:/data
+      # The schema stays editable on the host: add a secret by adding a line and restarting, no rebuild.
+      - ./schemas/agent.env.schema:/etc/bordo/service.env.schema:ro
       - agent-workspaces:/data/workspaces
       # The chat workspaces: the file tools write here, the sandbox runs `bash` in the same directories.
       - sessions:/sessions
@@ -135,10 +147,17 @@ services:
     ports:
       - "${CONSOLE_BIND:-${BIND_ADDR:-127.0.0.1}}:${CONSOLE_PORT:-3000}:80"
     environment:
-      - BORDO_AGENT_TOKEN=${BORDO_AGENT_TOKEN:-${BORDO_INTERNAL_TOKEN}}
-      - BORDO_CONSOLE_PASSWORD=${BORDO_CONSOLE_PASSWORD:?run 'bordo platform up' to generate one, or set it in .env}
+      # BORDO_AGENT_TOKEN and BORDO_CONSOLE_PASSWORD come from Infisical at start.
+      - INFISICAL_SITE_URL=${INFISICAL_SITE_URL:-https://app.infisical.com}
+      - INFISICAL_PROJECT_ID=${INFISICAL_PROJECT_ID:?run 'bordo secrets init' to set up secrets}
+      - INFISICAL_ENVIRONMENT=${INFISICAL_ENVIRONMENT:-prod}
+      - INFISICAL_CLIENT_ID=${INFISICAL_CLIENT_ID:?run 'bordo secrets init' to set up secrets}
     mem_limit: 64m
     memswap_limit: 64m
+    secrets:
+      - infisical_client_secret
+    volumes:
+      - ./schemas/console.env.schema:/etc/bordo/service.env.schema:ro
     depends_on:
       - bordo-agent
     restart: unless-stopped
@@ -175,14 +194,27 @@ services:
     logging: *default-logging
 
   # Cloudflare Tunnel: connects OUT to Cloudflare, which serves the console and API behind Access.
-  # `docker compose --profile cloudflare up -d` after running deploy/cloudflare/setup.sh (it writes
-  # CLOUDFLARE_TUNNEL_TOKEN to .env). No inbound ports are needed; keep the loopback bind and close 80/443.
+  # `docker compose --profile cloudflare up -d` after running deploy/cloudflare/setup.sh (it stores the
+  # tunnel token in Infisical under /cloudflared). No inbound ports are needed; keep the loopback bind
+  # and close 80/443. Built from cloudflared's tagged source: see Dockerfile.cloudflared for why.
   cloudflared:
-    image: cloudflare/cloudflared:2026.11.1
+    image: ${CLOUDFLARED_IMAGE:-ghcr.io/hasangenc0/bordo-cloudflared:latest}
+    build:
+      context: ../..
+      dockerfile: deploy/bordo/Dockerfile.cloudflared
     profiles: ["cloudflare"]
-    command: tunnel --no-autoupdate --metrics 127.0.0.1:2000 run
     environment:
-      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:-}
+      - INFISICAL_SITE_URL=${INFISICAL_SITE_URL:-https://app.infisical.com}
+      - INFISICAL_PROJECT_ID=${INFISICAL_PROJECT_ID:?run 'bordo secrets init' to set up secrets}
+      - INFISICAL_ENVIRONMENT=${INFISICAL_ENVIRONMENT:-prod}
+      - INFISICAL_CLIENT_ID=${INFISICAL_CLIENT_ID:?run 'bordo secrets init' to set up secrets}
+    secrets:
+      - infisical_client_secret
+    volumes:
+      - ./schemas/cloudflared.env.schema:/etc/bordo/service.env.schema:ro
+    # The entrypoint renders its schema into /tmp, and varlock caches there.
+    tmpfs:
+      - /tmp:size=16m,mode=1777
     read_only: true
     cap_drop:
       - ALL
@@ -194,6 +226,12 @@ services:
       - bordod
     restart: unless-stopped
     logging: *default-logging
+
+# The only secret kept on this host: the Infisical machine identity's client secret (mode 0400, written
+# by 'bordo secrets init'). Every other secret is fetched from Infisical when a container starts.
+secrets:
+  infisical_client_secret:
+    file: ./secrets/infisical_client_secret
 
 networks:
   sandbox: {}

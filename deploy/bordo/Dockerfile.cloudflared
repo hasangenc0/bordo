@@ -1,0 +1,36 @@
+# Cloudflare Tunnel connector with its token resolved from Infisical at start.
+#
+# The official cloudflare/cloudflared image is a glibc distroless image with no shell, and the
+# Varlock binary is built for Alpine (musl), so they cannot share an image. cloudflared is built
+# from its tagged source instead, as a static binary. The commit is pinned and checked: it is the one
+# the official 2026.11.1 image was built from (its CI_GIT_COMMIT label). Raise both when upgrading.
+FROM golang:1.27-alpine AS cloudflared
+RUN apk add --no-cache git
+ARG CLOUDFLARED_VERSION=2026.11.1
+ARG CLOUDFLARED_COMMIT=518d7f7969b764df628bb4b1088f0f154901dc4e
+RUN git clone --quiet --depth 1 --branch "${CLOUDFLARED_VERSION}" https://github.com/cloudflare/cloudflared /src \
+ && cd /src \
+ && test "$(git rev-parse HEAD)" = "${CLOUDFLARED_COMMIT}" \
+ && CGO_ENABLED=0 go build -trimpath \
+      -ldflags="-s -w -X main.Version=${CLOUDFLARED_VERSION} -X main.BuildTime=${CLOUDFLARED_COMMIT}" \
+      -o /cloudflared ./cmd/cloudflared
+
+# The plugin is cached at build time so the container never fetches from npm (see Dockerfile.bordod).
+FROM ghcr.io/dmno-dev/varlock:1.25.0@sha256:cdd89b96e33e251aa68c3fc815051e5a5f09690341adffe51c274a61f2f3491c AS varlock
+ENV XDG_CONFIG_HOME=/varlock-config
+RUN varlock install-plugin @varlock/infisical-plugin@2.1.3 && chmod -R a+rX /varlock-config
+
+FROM alpine:3.20
+RUN apk add --no-cache ca-certificates libstdc++ tini
+COPY --from=cloudflared /cloudflared /usr/local/bin/cloudflared
+COPY --from=varlock /usr/local/bin/varlock /usr/local/bin/varlock
+COPY --from=varlock /varlock-config /varlock-config
+ENV XDG_CONFIG_HOME=/varlock-config XDG_CACHE_HOME=/tmp/.cache NO_AUTOUPDATE=true
+COPY deploy/bordo/schemas/cloudflared.env.schema /etc/bordo/service.env.schema
+COPY deploy/bordo/bordo-entrypoint.sh /usr/local/bin/bordo-entrypoint
+RUN chmod 0755 /usr/local/bin/bordo-entrypoint
+# Runs as root, unlike the official image (65532): the bootstrap secret is a root-owned 0400 file and
+# Compose cannot change the owner of a bind-mounted secret outside Swarm. The compose service drops
+# every capability, sets no-new-privileges and a read-only root, so root here owns nothing but that file.
+ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/bordo-entrypoint"]
+CMD ["cloudflared", "tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:2000", "run"]

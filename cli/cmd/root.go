@@ -63,6 +63,7 @@ func Root() *cobra.Command {
 		TemplateCmd(),
 		BuildCmd(),
 		SecretCmd(),
+		SecretsCmd(),
 		DeployCmd(),
 		ObserveCmd(),
 		AgentCmd(),

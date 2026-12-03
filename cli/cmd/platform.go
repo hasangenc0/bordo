@@ -2,25 +2,27 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	_ "embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 
-	"github.com/hasangenc0/bordo/cli/internal/config"
 	"github.com/spf13/cobra"
 )
 
 //go:embed assets/docker-compose.yml
 var composeYAML []byte
 
-// platformDir is where the CLI writes the compose file and .env.
+// platformDir is where the CLI writes the compose file, bordo.conf (non-secret settings) and the
+// Infisical bootstrap secret. No .env: secrets live in Infisical (see 'bordo secrets').
 func platformDir() string {
 	return filepath.Join(os.Getenv("HOME"), ".bordo", "deploy")
 }
@@ -61,24 +63,31 @@ Or step by step:
 }
 
 func platformInstallCmd() *cobra.Command {
-	var force bool
-	cmd := &cobra.Command{
+	return &cobra.Command{
 		Use:   "install",
-		Short: "Write platform config to ~/.bordo/deploy and pull images",
+		Short: "Write the compose file to ~/.bordo/deploy and pull images",
+		Long: `Writes docker-compose.yml and pulls the images. Secrets are not handled here: run
+'bordo secrets init' first, which creates bordo.conf and the Infisical bootstrap secret.
+To rotate the service tokens use 'bordo secrets init --rotate'.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runPlatformInstall(force, false)
+			return runPlatformInstall(false, false)
 		},
 	}
-	cmd.Flags().BoolVar(&force, "force", false, "regenerate .env even if it exists (rotates the internal token)")
-	return cmd
 }
 
-// runPlatformInstall writes the compose file and .env and pulls images. quiet
-// suppresses the "start with" hint for callers (like `bordo setup`) that go on
-// to start the platform themselves.
+// runPlatformInstall writes the compose file and pulls images. It needs the secrets set up first
+// (bordo.conf and the bootstrap secret); it never creates or touches a secret. quiet suppresses the
+// "start with" hint for callers (like `bordo setup`) that go on to start the platform themselves.
+// force is unused: it used to regenerate .env, which no longer exists.
 func runPlatformInstall(force, quiet bool) error {
+	_ = force
 	if _, err := exec.LookPath("docker"); err != nil {
 		return fmt.Errorf("Docker is not installed. Install it first: https://docs.docker.com/engine/install/")
+	}
+
+	dir := platformDir()
+	if err := requireConf(dir); err != nil {
+		return err
 	}
 
 	if desc, conflict := conflictingStack(); conflict {
@@ -87,7 +96,6 @@ func runPlatformInstall(force, quiet bool) error {
 			"refuse to start until that stack is stopped (or run 'up --force').\n\n", desc)
 	}
 
-	dir := platformDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("creating %s: %w", dir, err)
 	}
@@ -97,54 +105,7 @@ func runPlatformInstall(force, quiet bool) error {
 		return fmt.Errorf("writing compose file: %w", err)
 	}
 	fmt.Printf("Wrote %s\n", composePath)
-
-	envPath := filepath.Join(dir, ".env")
-	if _, err := os.Stat(envPath); os.IsNotExist(err) || force {
-		token, err := randomToken()
-		if err != nil {
-			return err
-		}
-		consolePW, err := randomToken()
-		if err != nil {
-			return err
-		}
-		// The console and CLI reach the agent with their own token, so the agent-facing secret
-		// can be rotated or leaked without also being the bordod credential.
-		agentTok, err := randomToken()
-		if err != nil {
-			return err
-		}
-		env := fmt.Sprintf(
-			"# Bordo platform config — edit ports here; keep the secrets secret.\n"+
-				"BORDO_INTERNAL_TOKEN=%s\n"+
-				"# Token the console and CLI use to talk to the agent.\n"+
-				"BORDO_AGENT_TOKEN=%s\n"+
-				"# Login for the web console (username: bordo).\n"+
-				"BORDO_CONSOLE_PASSWORD=%s\n"+
-				"BORDOD_PORT=7401\n"+
-				"AGENT_PORT=7402\n"+
-				"CONSOLE_PORT=3000\n",
-			token, agentTok, consolePW,
-		)
-		if err := os.WriteFile(envPath, []byte(env), 0o600); err != nil {
-			return fmt.Errorf("writing .env: %w", err)
-		}
-		fmt.Printf("Generated %s (internal token, console password, ports)\n", envPath)
-	} else {
-		fmt.Printf("Kept existing %s\n", envPath)
-	}
-
-	// Sync the internal token into the CLI config so 'bordo agent chat'
-	// can authenticate to the agent directly.
-	tok := readEnvValue(envPath, "BORDO_AGENT_TOKEN")
-	if tok == "" {
-		tok = readEnvValue(envPath, "BORDO_INTERNAL_TOKEN") // .env from before the split
-	}
-	if tok != "" {
-		if err := config.Set("agent_token", tok); err != nil {
-			fmt.Printf("Warning: could not save agent token to CLI config: %v\n", err)
-		}
-	}
+	warnLegacyEnv(os.Stdout, dir)
 
 	fmt.Println("Pulling images...")
 	if err := compose("pull").Run(); err != nil {
@@ -176,6 +137,9 @@ func runPlatformUp(force, quiet bool) error {
 	if err := ensureInstalled(); err != nil {
 		return err
 	}
+	if err := requireConf(platformDir()); err != nil {
+		return err
+	}
 	if !force {
 		if desc, conflict := conflictingStack(); conflict {
 			return fmt.Errorf("Another Bordo stack appears to be running: %s.\n"+
@@ -185,17 +149,9 @@ func runPlatformUp(force, quiet bool) error {
 		}
 	}
 	preflightDisk(os.Stdout)
-	// Installs from before the console login existed have no password yet.
-	pw, created, err := ensureConsolePassword(filepath.Join(platformDir(), ".env"))
-	if err != nil {
-		return err
-	}
+	warnLegacyEnv(os.Stdout, platformDir())
 	if err := compose("up", "-d", "--remove-orphans").Run(); err != nil {
 		return fmt.Errorf("docker compose up: %w", err)
-	}
-	if created {
-		fmt.Printf("\nThe web console now requires a login. Username: bordo   Password: %s\n", pw)
-		fmt.Println("(stored in " + filepath.Join(platformDir(), ".env") + "; show it again with 'bordo platform password')")
 	}
 	if !quiet {
 		fmt.Println("\nBordo is up. Next:")
@@ -305,9 +261,8 @@ func readSetupToken() (string, error) {
 		return "", err
 	}
 	dir := platformDir()
-	out, err := exec.Command("docker", "compose",
-		"-f", filepath.Join(dir, "docker-compose.yml"),
-		"logs", "bordod").CombinedOutput()
+	args := append(composeBaseArgs(dir), "logs", "bordod")
+	out, err := exec.Command("docker", args...).CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("reading bordod logs: %w", err)
 	}
@@ -366,28 +321,18 @@ func upgradeStack(dir string, force bool) error {
 		}
 	}
 
+	if err := requireConf(dir); err != nil {
+		return err
+	}
 	syncComposeFile(dir)
 	preflightDisk(os.Stdout)
+	warnLegacyEnv(os.Stdout, dir)
 
 	before := composeImageIDs(dir)
 
 	fmt.Println("Pulling latest Bordo images...")
 	if err := composeInDir(dir, "pull").Run(); err != nil {
 		return fmt.Errorf("docker compose pull: %w", err)
-	}
-
-	// The console login arrived after some installs were created: add a password
-	// to an existing .env so the console container can start.
-	envPath := filepath.Join(dir, ".env")
-	if _, err := os.Stat(envPath); err == nil {
-		pw, created, err := ensureConsolePassword(envPath)
-		if err != nil {
-			return err
-		}
-		if created {
-			fmt.Printf("\nThe web console now requires a login. Username: bordo   Password: %s\n", pw)
-			fmt.Printf("(stored in %s)\n\n", envPath)
-		}
 	}
 
 	fmt.Println("Restarting services...")
@@ -446,7 +391,7 @@ func replacedImages(before, after []string) []string {
 
 // syncComposeFile brings the compose file up to date with this CLI, because new releases add
 // services (the sandbox the agent runs commands in). A CLI-managed install owns its file, so it is
-// rewritten when it differs; .env and the data volumes are never touched. A hand-managed file (a
+// rewritten when it differs; bordo.conf, the bootstrap secret and the data volumes are never touched. A hand-managed file (a
 // repo checkout such as /opt/bordo) is left alone, with a note when it lacks the sandbox.
 func syncComposeFile(dir string) {
 	path := filepath.Join(dir, "docker-compose.yml")
@@ -538,11 +483,26 @@ func compose(args ...string) *exec.Cmd {
 	return composeInDir(platformDir(), args...)
 }
 
-// composeInDir runs `docker compose` against the compose file in dir, with the
-// working directory set so the .env file is picked up automatically.
+// composeBaseArgs is `docker compose --env-file <dir>/bordo.conf -f <dir>/docker-compose.yml`. The
+// env file holds only non-secret settings (ports, images, the Infisical coordinates); Compose does
+// not read a .env from the working directory any more. The flag is left out when bordo.conf does not
+// exist, so 'down' and 'logs' still work on a half-set-up directory ('up' and 'install' refuse it).
+func composeBaseArgs(dir string) []string {
+	args := []string{"compose"}
+	if conf := confPath(dir); fileExists(conf) {
+		args = append(args, "--env-file", conf)
+	}
+	return append(args, "-f", filepath.Join(dir, "docker-compose.yml"))
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// composeInDir runs `docker compose` against the compose file in dir.
 func composeInDir(dir string, args ...string) *exec.Cmd {
-	full := append([]string{"compose", "-f", filepath.Join(dir, "docker-compose.yml")}, args...)
-	c := exec.Command("docker", full...)
+	c := exec.Command("docker", append(composeBaseArgs(dir), args...)...)
 	c.Dir = dir
 	c.Stdout = os.Stdout
 	c.Stderr = os.Stderr
@@ -550,57 +510,19 @@ func composeInDir(dir string, args ...string) *exec.Cmd {
 	return c
 }
 
-// readEnvValue returns the value of key from a KEY=VALUE .env file, or "".
-func readEnvValue(path, key string) string {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, key+"=") {
-			return strings.TrimSpace(strings.TrimPrefix(line, key+"="))
-		}
-	}
-	return ""
-}
-
-// ensureConsolePassword returns BORDO_CONSOLE_PASSWORD from the .env file,
-// generating and appending one when it is missing. created reports whether a
-// new password was written.
-func ensureConsolePassword(envPath string) (pw string, created bool, err error) {
-	if pw = readEnvValue(envPath, "BORDO_CONSOLE_PASSWORD"); pw != "" {
-		return pw, false, nil
-	}
-	pw, err = randomToken()
-	if err != nil {
-		return "", false, err
-	}
-	existing, _ := os.ReadFile(envPath)
-	prefix := ""
-	if len(existing) > 0 && !strings.HasSuffix(string(existing), "\n") {
-		prefix = "\n"
-	}
-	f, err := os.OpenFile(envPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return "", false, fmt.Errorf("updating .env: %w", err)
-	}
-	defer f.Close()
-	if _, err := f.WriteString(prefix + "BORDO_CONSOLE_PASSWORD=" + pw + "\n"); err != nil {
-		return "", false, fmt.Errorf("updating .env: %w", err)
-	}
-	return pw, true, nil
-}
-
 func platformPasswordCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "password",
 		Short: "Show the web console login (username: bordo)",
+		Long:  "Reads BORDO_CONSOLE_PASSWORD from Infisical (/console) with the identity stored in ~/.bordo/deploy.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := ensureInstalled(); err != nil {
 				return err
 			}
-			pw, _, err := ensureConsolePassword(filepath.Join(platformDir(), ".env"))
+			if err := requireConf(platformDir()); err != nil {
+				return err
+			}
+			pw, err := consolePassword(ctxOf(cmd), platformDir(), cmd.InOrStdin())
 			if err != nil {
 				return err
 			}
@@ -608,6 +530,22 @@ func platformPasswordCmd() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// consolePassword reads the web console password from Infisical.
+func consolePassword(ctx context.Context, dir string, stdin io.Reader) (string, error) {
+	s, err := openSession(ctx, dir, "", "", stdin)
+	if err != nil {
+		return "", err
+	}
+	pw, found, err := s.c.Get(ctx, s.token, s.scope(secretPaths["BORDO_CONSOLE_PASSWORD"]), "BORDO_CONSOLE_PASSWORD")
+	if err != nil {
+		return "", err
+	}
+	if !found || pw == "" {
+		return "", errors.New("BORDO_CONSOLE_PASSWORD is not set in Infisical: run 'bordo secrets init'")
+	}
+	return pw, nil
 }
 
 func ensureInstalled() error {

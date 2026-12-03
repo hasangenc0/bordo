@@ -82,71 +82,100 @@ setup_repo() {
   success "Repo ready at $BORDO_DIR"
 }
 
-# ── .env setup ───────────────────────────────────────────────────────────────
-setup_env() {
-  local compose_dir="$BORDO_DIR/deploy/bordo"
-  local env_file="$compose_dir/.env"
+# ── secrets ──────────────────────────────────────────────────────────────────
+# Bordo keeps no .env file. Its secrets (service tokens, console password, API keys) live in an
+# Infisical project and each container fetches only its own at start (see docs/guides/secrets.md).
+# What stays on this machine: bordo.conf (settings, no secrets) and one file holding the Infisical
+# machine-identity client secret, mode 0400.
 
-  if [[ -f "$env_file" ]]; then
-    # Already exists — just ensure BORDO_INTERNAL_TOKEN is present.
-    if ! grep -q "^BORDO_INTERNAL_TOKEN=.\+" "$env_file" 2>/dev/null; then
-      local tok
-      tok=$(openssl rand -hex 32)
-      echo "BORDO_INTERNAL_TOKEN=$tok" >> "$env_file"
-      info "Generated BORDO_INTERNAL_TOKEN (internal service token)"
-    fi
-    if ! grep -q "^BORDO_AGENT_TOKEN=.\+" "$env_file" 2>/dev/null; then
-      echo "BORDO_AGENT_TOKEN=$(openssl rand -hex 32)" >> "$env_file"
-      info "Generated BORDO_AGENT_TOKEN (console/CLI to agent)"
-    fi
-    if ! grep -q "^BORDO_CONSOLE_PASSWORD=.\+" "$env_file" 2>/dev/null; then
-      echo "BORDO_CONSOLE_PASSWORD=$(openssl rand -hex 16)" >> "$env_file"
-      info "Generated BORDO_CONSOLE_PASSWORD (console login)"
-    fi
-    chmod 600 "$env_file"
-    success "Using existing .env at $env_file"
-    export _BORDO_BASE_URL="$(grep '^BORDO_BASE_URL=' "$env_file" | cut -d= -f2- || echo '')"
+# Find the bordo CLI, installing it if needed. Prints its path.
+ensure_cli() {
+  if command -v bordo &>/dev/null; then command -v bordo; return; fi
+  [[ -x "$HOME/.local/bin/bordo" ]] && { echo "$HOME/.local/bin/bordo"; return; }
+  info "Installing the bordo CLI (needed once, to seed the secret store)..." >&2
+  curl -fsSL https://raw.githubusercontent.com/hasangenc0/bordo/master/install-cli.sh | sh >&2 \
+    || die "Could not install the bordo CLI. Install it (see install-cli.sh) and re-run."
+  command -v bordo 2>/dev/null || { [[ -x "$HOME/.local/bin/bordo" ]] && echo "$HOME/.local/bin/bordo"; } \
+    || die "bordo CLI was installed but is not on PATH; add ~/.local/bin to PATH and re-run."
+}
+
+# Value from the environment, else a prompt on the terminal. $3 = "secret" hides what is typed.
+ask_value() {
+  local var="$1" prompt="$2" mode="${3:-}" val="${!1:-}"
+  if [[ -z "$val" ]]; then
+    [[ -r /dev/tty ]] || die "$var is required (no terminal to ask on). Export it and re-run."
+    ask "$prompt: " > /dev/tty
+    if [[ "$mode" == "secret" ]]; then read -rs val < /dev/tty; echo > /dev/tty; else read -r val < /dev/tty; fi
+  fi
+  [[ -n "$val" ]] || die "$var must not be empty"
+  printf '%s' "$val"
+}
+
+setup_secrets() {
+  local compose_dir="$BORDO_DIR/deploy/bordo"
+  local conf="$compose_dir/bordo.conf" secret_file="$compose_dir/secrets/infisical_client_secret"
+  local legacy="$compose_dir/.env"
+
+  if [[ -f "$conf" && -s "$secret_file" ]]; then
+    success "Using existing secret-store configuration ($conf)"
     return
   fi
 
-  # First install: write a minimal .env with only the internal service token.
-  # All user-facing secrets are configured via 'bordo setup' after the server starts.
-  local internal_token
-  internal_token=$(openssl rand -hex 32)
+  echo ""
+  info "Bordo stores its secrets in Infisical (https://infisical.com, free tier or self-hosted)."
+  info "You need a project and a machine identity (Universal Auth) with access to it:"
+  info "  docs/guides/secrets.md walks through it in about five minutes."
+  echo ""
 
-  local base_url="http://localhost:7401"
-  export _BORDO_BASE_URL="$base_url"
+  local project_id client_id client_secret site_url environment
+  site_url="${INFISICAL_SITE_URL:-https://app.infisical.com}"
+  environment="${INFISICAL_ENVIRONMENT:-prod}"
+  project_id=$(ask_value INFISICAL_PROJECT_ID "Infisical project ID")
+  info "First the SEEDING identity: it creates the secrets once and is not stored."
+  client_id=$(ask_value INFISICAL_CLIENT_ID "Seeding identity client ID")
+  client_secret=$(ask_value INFISICAL_CLIENT_SECRET "Seeding identity client secret (hidden)" secret)
 
-  local console_pw
-  console_pw=$(openssl rand -hex 16)
+  # The VPS should hold a READ-ONLY identity. Leave both blank to reuse the seeding identity (weaker).
+  local rt_id="${INFISICAL_RUNTIME_CLIENT_ID:-}" rt_secret="${INFISICAL_RUNTIME_CLIENT_SECRET:-}"
+  if [[ -z "$rt_id" && -r /dev/tty ]]; then
+    info "Now the RUNTIME identity (read-only) that stays on this server. Press Enter to reuse the seeding one (not recommended)."
+    ask "Runtime identity client ID: " > /dev/tty; read -r rt_id < /dev/tty
+    if [[ -n "$rt_id" ]]; then ask "Runtime identity client secret (hidden): " > /dev/tty; read -rs rt_secret < /dev/tty; echo > /dev/tty; fi
+  fi
 
-  # Secrets inside: never world-readable, not even for the instant before a chmod.
-  (umask 077 && cat > "$env_file" <<EOF
-# Generated by Bordo installer — $(date -u +"%Y-%m-%d %H:%M UTC")
-# All secrets (API keys, admin token) are configured via:
-#
-#   bordo setup --server $base_url
-#
-# Run that on your local machine after the services start.
+  local bordo; bordo=$(ensure_cli)
+  local rt_args=() rt_file=""
+  if [[ -n "$rt_id" ]]; then
+    [[ -n "$rt_secret" ]] || die "a runtime client ID was given without its secret"
+    rt_file=$(umask 077 && mktemp)
+    trap 'rm -f "$rt_file"' EXIT
+    printf '%s' "$rt_secret" > "$rt_file"
+    rt_args=(--runtime-client-id "$rt_id" --runtime-client-secret-file "$rt_file")
+  else
+    warn "No runtime identity: this server will hold a credential that can WRITE to your secret store."
+  fi
+  # The seeding secret goes in over stdin, never on a command line.
+  printf '%s' "$client_secret" | "$bordo" secrets init \
+      --dir "$compose_dir" --site-url "$site_url" --project-id "$project_id" \
+      --environment "$environment" --client-id "$client_id" --client-secret-file - \
+      ${rt_args[@]+"${rt_args[@]}"} \
+    || die "Could not initialise the secret store (check the project ID, identities and their access)."
+  client_secret=""; rt_secret=""
+  [[ -n "$rt_file" ]] && rm -f "$rt_file"
 
-# Internal service-to-service token (Docker network only — not the admin token).
-BORDO_INTERNAL_TOKEN=$internal_token
-# Token the console and CLI use to talk to the agent.
-BORDO_AGENT_TOKEN=$(openssl rand -hex 32)
-
-# Login for the web console (username: bordo).
-BORDO_CONSOLE_PASSWORD=$console_pw
-
-# Ports. They bind to 127.0.0.1 unless you set BIND_ADDR (see docs/guides/securing-a-vps.md);
-# Docker publishes around ufw, so a port bound to 0.0.0.0 is open whatever 'ufw status' says.
-BORDOD_PORT=7401
-AGENT_PORT=7402
-CONSOLE_PORT=3000
-# BIND_ADDR=127.0.0.1
-EOF
-  )
-
-  success ".env written (secrets will be set via 'bordo setup')"
+  # An install from before this change kept its secrets in .env: carry them over, then remove it.
+  if [[ -f "$legacy" ]]; then
+    info "Found a legacy .env: importing its values into Infisical..."
+    "$bordo" secrets import-env --dir "$compose_dir" "$legacy" \
+      || die "Importing $legacy failed; it was left untouched."
+    if "$bordo" secrets status --dir "$compose_dir" &>/dev/null; then
+      if command -v shred &>/dev/null; then shred -u "$legacy"; else rm -f "$legacy"; fi
+      success "Legacy .env imported and deleted"
+    else
+      warn "Imported, but 'bordo secrets status' did not confirm everything; $legacy kept. Remove it yourself once it does."
+    fi
+  fi
+  success "Secret store ready"
 }
 
 # ── firewall ─────────────────────────────────────────────────────────────────
@@ -174,14 +203,14 @@ start_services() {
   info "(First build takes ~5 minutes — grab a coffee)"
   echo ""
 
-  $cmd -f "$compose_dir/docker-compose.yml" up -d --build
+  $cmd --env-file "$compose_dir/bordo.conf" -f "$compose_dir/docker-compose.yml" up -d --build
 
   echo ""
   info "Waiting for services to become healthy..."
   local retries=30
   while [[ $retries -gt 0 ]]; do
     local healthy
-    healthy=$($cmd -f "$compose_dir/docker-compose.yml" ps --format json 2>/dev/null \
+    healthy=$($cmd --env-file "$compose_dir/bordo.conf" -f "$compose_dir/docker-compose.yml" ps --format json 2>/dev/null \
       | grep -c '"Health":"healthy"' 2>/dev/null || echo 0)
     [[ "$healthy" -ge 1 ]] && break
     sleep 4
@@ -194,7 +223,7 @@ start_services() {
 print_summary() {
   local server_ip
   server_ip=$(hostname -I 2>/dev/null | awk '{print $1}' || echo "localhost")
-  local compose; compose="$(compose_cmd) -f $BORDO_DIR/deploy/bordo/docker-compose.yml"
+  local compose; compose="$(compose_cmd) --env-file $BORDO_DIR/deploy/bordo/bordo.conf -f $BORDO_DIR/deploy/bordo/docker-compose.yml"
   local user_host="${USER:-root}@$server_ip"
 
   echo ""
@@ -205,7 +234,7 @@ print_summary() {
   echo -e "  Bordo listens on 127.0.0.1 only. From your own machine, open a tunnel:"
   echo -e "     ${GREEN}ssh -L 3000:localhost:3000 -L 7401:localhost:7401 $user_host${NC}"
   echo -e "  then use the console at ${BLUE}http://localhost:3000${NC} (user: bordo)."
-  echo -e "  Console password: ${GREEN}grep BORDO_CONSOLE_PASSWORD $BORDO_DIR/deploy/bordo/.env${NC}"
+  echo -e "  Console password: ${GREEN}bordo secrets get BORDO_CONSOLE_PASSWORD --dir $BORDO_DIR/deploy/bordo${NC}"
   echo ""
   echo -e "${YELLOW}${BOLD}  Next: complete setup from your local machine (with the tunnel open)${NC}"
   echo ""
@@ -234,7 +263,7 @@ main() {
   check_os
   install_docker
   setup_repo
-  setup_env
+  setup_secrets
   configure_firewall
   start_services
   print_summary

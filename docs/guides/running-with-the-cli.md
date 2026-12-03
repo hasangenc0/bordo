@@ -61,19 +61,21 @@ follow the setup screen (see `console/README.md`).
 ## Bring up the platform
 
 ```bash
+bordo secrets init ...    # once: seed the secret store (see docs/guides/secrets.md)
 bordo platform install    # write config to ~/.bordo/deploy, pull images
 bordo platform up         # start bordod + agent + console
 ```
 
-`install` writes two files to `~/.bordo/deploy`:
+Bordo keeps its secrets in Infisical, not in a file: see [secrets.md](secrets.md) for the one-time
+setup (`bordo secrets init`). `install` writes to `~/.bordo/deploy`:
 
 - `docker-compose.yml` — embedded in the binary, no git clone needed
-- `.env` — generated with a random internal token and default ports
+- `bordo.conf` — settings only (ports, images, Infisical project and identity IDs); never a secret
+- `secrets/infisical_client_secret` — the one credential kept on disk, mode 0400
 
-All tunables live in `.env`. Edit it and re-run `bordo platform up` to apply:
+Tunables live in `bordo.conf`. Edit it and re-run `bordo platform up` to apply:
 
 ```dotenv
-BORDO_INTERNAL_TOKEN=<generated>   # shared secret between services — keep private
 BORDOD_PORT=7401                   # control-plane API
 AGENT_PORT=7402                    # AI agent
 CONSOLE_PORT=3000                  # web console
@@ -276,9 +278,10 @@ container log rotation.
 | Path | Purpose |
 |---|---|
 | `~/.bordo/deploy/docker-compose.yml` | Service definitions (rewritten by `install`) |
-| `~/.bordo/deploy/.env` | Ports + internal token (yours to edit) |
+| `~/.bordo/deploy/bordo.conf` | Ports, images, Infisical IDs (no secrets; yours to edit) |
+| `~/.bordo/deploy/secrets/` | The Infisical client secret (0400) |
 | `bordod-data` volume | Control-plane SQLite database |
 | `agent-data` volume | Agent chat history |
 
-To change ports or rotate the internal token, edit `.env` (or
-`bordo platform install --force` to regenerate it) and run `bordo platform up`.
+To change ports, edit `bordo.conf`; to rotate the internal and agent tokens, run
+`bordo secrets init --rotate`. Then run `bordo platform up`.
