@@ -1,0 +1,11 @@
+# Gitleaks configuration. Keeps the default rules and allows the one known false positive.
+title = "bordo"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "pinned upstream git commit"
+# deploy/bordo/Dockerfile.cloudflared pins the cloudflared release commit; a 40-hex git SHA is not a
+# Cloudflare API key, though the cloudflare-api-key rule matches it.
+regexes = ['''518d7f7969b764df628bb4b1088f0f154901dc4e''']
