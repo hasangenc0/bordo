@@ -90,11 +90,23 @@ service every 10 seconds. See [no-ssh.md](no-ssh.md) and ADR-0009.
 
 ## Moving an existing install off `.env`
 
-Re-running `install.sh` (or `bordo secrets init` followed by `bordo secrets import-env deploy/bordo/.env`)
-copies the secrets from the old `.env` into Infisical **unchanged** (so existing tokens and the console
-password keep working), moves the non-secret settings into `bordo.conf`, checks `bordo secrets status`, and
-only then deletes the old file (`shred` where available). Old backups and shell history may still hold the
-previous values: rotate anything that was ever exposed.
+On a server that already has the bordo CLI (a `~/.bordo/deploy` stack) or the classic `/opt/bordo` install:
+
+1. **Update the CLI** to a release that has `bordo secrets` (`curl -fsSL
+   https://raw.githubusercontent.com/hasangenc0/bordo/master/install-cli.sh | sh`). Do not run
+   `bordo upgrade` with the old CLI: it would pull the new images with the old compose file.
+2. **Run `bordo secrets init`.** On a terminal it asks for the Infisical project ID and environment, then
+   the seeding and read-only runtime identities (secrets typed hidden). It finds the old `.env`, offers to
+   move it into Infisical **keeping your existing tokens and console password**, writes `bordo.conf`
+   (moving the non-secret settings such as ports), stores the runtime secret in
+   `secrets/infisical_client_secret` (0400), checks everything with `bordo secrets status`, and then
+   offers to delete the old file (overwritten first). It will not offer to delete a `.env` that still holds
+   `BORDO_SECRET_KEY`, because that key is not moved yet.
+3. **Run `bordo upgrade`** (or `install.sh` for the classic install) to restart the stack on the new images.
+
+Scripted use: `bordo secrets init --project-id ... --client-id ... --client-secret-file - --runtime-client-id ...
+--runtime-client-secret-file FILE --from-env ~/.bordo/deploy/.env` (the seeding secret on stdin).
+Old backups and shell history may still hold the previous values: rotate anything that was ever exposed.
 
 ## How a container starts
 

@@ -144,6 +144,10 @@ setup_secrets() {
   fi
 
   local bordo; bordo=$(ensure_cli)
+  # An install from before this change kept its secrets in .env: init moves them into Infisical
+  # (keeping the existing tokens and console password) in the same run.
+  local legacy_args=()
+  [[ -f "$legacy" ]] && legacy_args=(--from-env "$legacy")
   local rt_args=() rt_file=""
   if [[ -n "$rt_id" ]]; then
     [[ -n "$rt_secret" ]] || die "a runtime client ID was given without its secret"
@@ -159,20 +163,21 @@ setup_secrets() {
       --dir "$compose_dir" --site-url "$site_url" --project-id "$project_id" \
       --environment "$environment" --client-id "$client_id" --client-secret-file - \
       ${rt_args[@]+"${rt_args[@]}"} \
+      ${legacy_args[@]+"${legacy_args[@]}"} \
     || die "Could not initialise the secret store (check the project ID, identities and their access)."
   client_secret=""; rt_secret=""
   [[ -n "$rt_file" ]] && rm -f "$rt_file"
 
-  # An install from before this change kept its secrets in .env: carry them over, then remove it.
+  # Remove the legacy .env once the new setup checks out, unless it still holds something that was
+  # not moved (the control plane's database key): deleting that would make stored data unreadable.
   if [[ -f "$legacy" ]]; then
-    info "Found a legacy .env: importing its values into Infisical..."
-    "$bordo" secrets import-env --dir "$compose_dir" "$legacy" \
-      || die "Importing $legacy failed; it was left untouched."
-    if "$bordo" secrets status --dir "$compose_dir" &>/dev/null; then
+    if grep -qE '^(export )?BORDO_SECRET_KEY=.+' "$legacy"; then
+      warn "$legacy still holds BORDO_SECRET_KEY, which is not moved to Infisical: keeping the file. Back it up, then remove it yourself."
+    elif "$bordo" secrets status --dir "$compose_dir" &>/dev/null; then
       if command -v shred &>/dev/null; then shred -u "$legacy"; else rm -f "$legacy"; fi
-      success "Legacy .env imported and deleted"
+      success "Legacy .env moved into Infisical and deleted"
     else
-      warn "Imported, but 'bordo secrets status' did not confirm everything; $legacy kept. Remove it yourself once it does."
+      warn "'bordo secrets status' did not confirm everything; $legacy kept. Remove it yourself once it does."
     fi
   fi
   success "Secret store ready"

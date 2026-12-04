@@ -322,14 +322,20 @@ func addIdentityFlags(cmd *cobra.Command, clientID, secretFile *string) {
 // ---- init ----
 
 type initOpts struct {
-	Dir           string
-	SiteURL       string
-	ProjectID     string
-	Environment   string
-	ClientID      string // seeding identity
-	SecretFile    string
-	RuntimeID     string
-	RuntimeFile   string
+	Dir         string
+	SiteURL     string
+	ProjectID   string
+	Environment string
+	ClientID    string // seeding identity
+	SecretFile  string
+	RuntimeID   string
+	RuntimeFile string
+	// SeedSecret and RuntimeSecret hold secrets typed at a prompt. They stay in memory: used when no
+	// file is given, never written anywhere except the runtime one to the 0400 client-secret file.
+	SeedSecret    string
+	RuntimeSecret string
+	// FromEnv is a legacy .env whose values are moved into Infisical during this run.
+	FromEnv       string
 	Rotate        bool
 	RotateConsole bool
 }
@@ -343,11 +349,20 @@ func secretsInitCmd() *cobra.Command {
 BORDO_AGENT_TOKEN and BORDO_CONSOLE_PASSWORD when they do not exist yet, writes <dir>/bordo.conf
 (non-secret) and stores the runtime identity's client secret in <dir>/secrets/infisical_client_secret.
 
+On a terminal it asks for what is missing: the Infisical project ID, the environment, the SEEDING
+identity and the RUNTIME identity (secrets are typed hidden and kept in memory). Everything can also
+be given as flags, which is what scripts do; nothing is ever asked when input is not a terminal.
+
 Two identities are best. The SEEDING identity (--client-id, --client-secret-file) needs write access
 to the project. It is used only for this run and is never written to disk. The RUNTIME identity
 (--runtime-client-id, --runtime-client-secret-file or $` + runtimeFileEnv + `) should be read-only on
 the project; its secret is what the containers use. Without a runtime identity the seeding one is
 stored and used at runtime, which gives every container write access: not recommended.
+
+Coming from an old setup with a plaintext .env? Run this once: it finds <dir>/.env (or take another
+file with --from-env), keeps your existing tokens and console password instead of generating new
+ones, moves the API keys and settings, checks the result like 'bordo secrets status' and then offers
+to delete the .env. Afterwards run 'bordo upgrade' (or 'bordo platform up').
 
 Client secrets are never taken from the command line: use a file, or - to read standard input.
 
@@ -361,7 +376,7 @@ Client secrets are never taken from the command line: use a file, or - to read s
 			if o.RuntimeFile == "" {
 				o.RuntimeFile = os.Getenv(runtimeFileEnv)
 			}
-			return runSecretsInit(ctxOf(cmd), o, cmd.InOrStdin(), cmd.OutOrStdout())
+			return runSecretsInitCmd(ctxOf(cmd), o, cmd.InOrStdin(), cmd.OutOrStdout(), isInteractive() && cmd.InOrStdin() == os.Stdin)
 		},
 	}
 	f := cmd.Flags()
@@ -373,9 +388,42 @@ Client secrets are never taken from the command line: use a file, or - to read s
 	f.StringVar(&o.SecretFile, "client-secret-file", "", "file with the seeding identity's client secret, or - for stdin")
 	f.StringVar(&o.RuntimeID, "runtime-client-id", "", "client id of the read-only RUNTIME identity the containers use")
 	f.StringVar(&o.RuntimeFile, "runtime-client-secret-file", "", "file with the runtime identity's client secret (not -); or $"+runtimeFileEnv)
+	f.StringVar(&o.FromEnv, "from-env", "", "move this legacy .env into Infisical (default: <dir>/.env when it exists)")
 	f.BoolVar(&o.Rotate, "rotate", false, "generate new internal and agent tokens")
 	f.BoolVar(&o.RotateConsole, "rotate-console", false, "also generate a new console password (implies --rotate for it only)")
 	return cmd
+}
+
+// runSecretsInitCmd is what the command does around runSecretsInit: find a legacy .env, ask for
+// whatever is missing (only on a terminal), run the init, and finish a legacy migration.
+func runSecretsInitCmd(ctx context.Context, o initOpts, stdin io.Reader, out io.Writer, interactive bool) error {
+	if o.FromEnv == "" {
+		if legacy := filepath.Join(o.Dir, ".env"); fileExists(legacy) {
+			if !interactive {
+				fmt.Fprintf(out, "Found %s from the old setup. To move its secrets into Infisical, run again with:  --from-env %s\n\n", legacy, legacy)
+			} else {
+				yes, err := askYesNo(out, fmt.Sprintf("Found %s from the old setup. Move its secrets into Infisical?", legacy), true)
+				if err != nil {
+					return err
+				}
+				if yes {
+					o.FromEnv = legacy
+				}
+			}
+		}
+	}
+	if interactive {
+		if err := promptInit(&o, out); err != nil {
+			return err
+		}
+	}
+	if err := runSecretsInit(ctx, o, stdin, out); err != nil {
+		return err
+	}
+	if o.FromEnv != "" {
+		return finishLegacy(ctx, o, stdin, out, interactive)
+	}
+	return nil
 }
 
 func firstNonEmpty(vals ...string) string {
@@ -387,6 +435,42 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
+// legacyValues is what a legacy .env contributes to an init: secret values by name and the
+// non-secret settings that move into bordo.conf.
+type legacyValues struct {
+	secrets map[string]string
+	conf    map[string]string
+}
+
+// loadLegacy reads a legacy .env. The old agent fell back to the internal token when it had no
+// token of its own, so that fallback is applied here, as in 'import-env'.
+func loadLegacy(path string) (*legacyValues, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("reading the legacy file: %w", err)
+	}
+	defer f.Close()
+	env, err := parseDotenv(f)
+	if err != nil {
+		return nil, err
+	}
+	if env["BORDO_AGENT_TOKEN"] == "" && env["BORDO_INTERNAL_TOKEN"] != "" {
+		env["BORDO_AGENT_TOKEN"] = env["BORDO_INTERNAL_TOKEN"]
+	}
+	lv := &legacyValues{secrets: map[string]string{}, conf: map[string]string{}}
+	for _, k := range importConfKeys {
+		if v := env[k]; v != "" {
+			lv.conf[k] = v
+		}
+	}
+	for k, v := range env {
+		if v != "" && secretPaths[k] != "" {
+			lv.secrets[k] = v
+		}
+	}
+	return lv, nil
+}
+
 // runSecretsInit does the work of 'bordo secrets init'.
 func runSecretsInit(ctx context.Context, o initOpts, stdin io.Reader, out io.Writer) error {
 	storedSite, storedProj, storedEnv, storedID := storedSettings(o.Dir)
@@ -396,14 +480,30 @@ func runSecretsInit(ctx context.Context, o initOpts, stdin io.Reader, out io.Wri
 	if project == "" {
 		return errors.New("--project-id is required (Infisical: Project Settings > Project ID)")
 	}
+	if err := validateInitCoordinates(project, env, firstNonEmpty(o.ClientID, storedID)); err != nil {
+		return err
+	}
+	if err := validateInitCoordinates("", "", o.RuntimeID); err != nil {
+		return err
+	}
 	if o.RuntimeFile == "-" {
 		return errors.New("--runtime-client-secret-file cannot be - (standard input is for the seeding secret)")
 	}
-	if (o.RuntimeID == "") != (o.RuntimeFile == "") {
+	runtimeSecretGiven := o.RuntimeFile != "" || o.RuntimeSecret != ""
+	if (o.RuntimeID == "") != !runtimeSecretGiven {
 		return errors.New("--runtime-client-id and --runtime-client-secret-file go together")
 	}
 
-	// The seeding identity: flags, else whatever is already stored for this platform.
+	var legacy *legacyValues
+	if o.FromEnv != "" {
+		var err error
+		if legacy, err = loadLegacy(o.FromEnv); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "Moving the secrets of %s into Infisical (values are never printed).\n", o.FromEnv)
+	}
+
+	// The seeding identity: flags or a prompt, else whatever is already stored for this platform.
 	seedID := firstNonEmpty(o.ClientID, storedID)
 	if seedID == "" {
 		return errors.New("--client-id is required (the machine identity that seeds the secrets)")
@@ -411,9 +511,12 @@ func runSecretsInit(ctx context.Context, o initOpts, stdin io.Reader, out io.Wri
 	stdinUsed := false
 	var seedSecret string
 	var err error
-	if o.SecretFile != "" {
+	switch {
+	case o.SecretFile != "":
 		seedSecret, err = readSecretFrom(o.SecretFile, stdin, &stdinUsed)
-	} else {
+	case o.SeedSecret != "":
+		seedSecret = o.SeedSecret
+	default:
 		seedSecret, err = readSecretFrom(clientSecretPath(o.Dir), stdin, &stdinUsed)
 		if err != nil {
 			return errors.New("--client-secret-file is required (a file, or - for standard input)")
@@ -435,8 +538,15 @@ func runSecretsInit(ctx context.Context, o initOpts, stdin io.Reader, out io.Wri
 			return err
 		}
 	}
+	legacyValue := func(name string) string {
+		if legacy == nil {
+			return ""
+		}
+		return legacy.secrets[name]
+	}
 
-	// Generate what is missing. Existing values are never overwritten except by --rotate.
+	// Generate what is missing, or take it from the legacy file. Existing values are never
+	// overwritten except by --rotate.
 	values := map[string]string{}
 	var createdConsole string
 	for _, name := range requiredSecrets {
@@ -451,8 +561,10 @@ func runSecretsInit(ctx context.Context, o initOpts, stdin io.Reader, out io.Wri
 			fmt.Fprintf(out, "  %-24s kept (already in %s)\n", name, scope.Path)
 			continue
 		}
-		v, err := randomToken()
-		if err != nil {
+		v, imported := legacyValue(name), false
+		if v != "" && !rotate {
+			imported = true
+		} else if v, err = randomToken(); err != nil {
 			return err
 		}
 		if _, err := client.Set(ctx, token, scope, name, v); err != nil {
@@ -460,18 +572,40 @@ func runSecretsInit(ctx context.Context, o initOpts, stdin io.Reader, out io.Wri
 		}
 		values[name] = v
 		switch {
+		case imported:
+			fmt.Fprintf(out, "  %-24s imported into %s (your existing value, unchanged)\n", name, scope.Path)
 		case found && rotate:
 			fmt.Fprintf(out, "  %-24s rotated\n", name)
 		default:
 			fmt.Fprintf(out, "  %-24s created in %s\n", name, scope.Path)
 		}
-		if name == "BORDO_CONSOLE_PASSWORD" {
+		if name == "BORDO_CONSOLE_PASSWORD" && !imported {
 			createdConsole = v
 		}
 	}
 
-	// Optional generated secrets: created once, never overwritten or rotated here.
-	for _, name := range generatedOptional {
+	// The remaining known secrets: the generated optional ones (created once, never rotated here) and
+	// the ones only a legacy file can supply (model and Cloudflare keys).
+	others := make([]string, 0, len(secretPaths))
+	req := map[string]bool{}
+	for _, n := range requiredSecrets {
+		req[n] = true
+	}
+	for n := range secretPaths {
+		if !req[n] {
+			others = append(others, n)
+		}
+	}
+	sort.Strings(others)
+	generated := map[string]bool{}
+	for _, n := range generatedOptional {
+		generated[n] = true
+	}
+	for _, name := range others {
+		lv := legacyValue(name)
+		if lv == "" && !generated[name] {
+			continue
+		}
 		scope := infisical.Scope{ProjectID: project, Environment: env, Path: secretPaths[name]}
 		cur, found, err := client.Get(ctx, token, scope, name)
 		if err != nil {
@@ -479,6 +613,13 @@ func runSecretsInit(ctx context.Context, o initOpts, stdin io.Reader, out io.Wri
 		}
 		if found && cur != "" {
 			fmt.Fprintf(out, "  %-24s kept (already in %s)\n", name, scope.Path)
+			continue
+		}
+		if lv != "" {
+			if _, err := client.Set(ctx, token, scope, name, lv); err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "  %-24s imported into %s\n", name, scope.Path)
 			continue
 		}
 		v, err := randomToken()
@@ -494,10 +635,13 @@ func runSecretsInit(ctx context.Context, o initOpts, stdin io.Reader, out io.Wri
 	// The runtime identity: verify it before anything is written, so a typo leaves no half state.
 	runtimeID, runtimeSecret := seedID, seedSecret
 	if o.RuntimeID != "" {
-		used := false
-		runtimeSecret, err = readSecretFrom(o.RuntimeFile, stdin, &used)
-		if err != nil {
-			return err
+		runtimeSecret = o.RuntimeSecret
+		if runtimeSecret == "" {
+			used := false
+			runtimeSecret, err = readSecretFrom(o.RuntimeFile, stdin, &used)
+			if err != nil {
+				return err
+			}
 		}
 		runtimeID = o.RuntimeID
 		rtoken, err := client.Login(ctx, runtimeID, runtimeSecret)
@@ -522,8 +666,20 @@ func runSecretsInit(ctx context.Context, o initOpts, stdin io.Reader, out io.Wri
 		return fmt.Errorf("creating %s: %w", o.Dir, err)
 	}
 	conf := map[string]string{confSiteURL: client.SiteURL, confProjectID: project, confEnvironment: env, confClientID: runtimeID}
+	// Settings from the legacy file and the usual port defaults fill gaps only: a value already in
+	// bordo.conf stays, and the INFISICAL_* keys above are never touched by them.
+	existing, _ := readConf(confPath(o.Dir))
+	var movedSettings []string
+	if legacy != nil {
+		for k, v := range legacy.conf {
+			if existing[k] == "" {
+				conf[k] = v
+				movedSettings = append(movedSettings, k)
+			}
+		}
+	}
 	for k, v := range map[string]string{"BORDOD_PORT": "7401", "AGENT_PORT": "7402", "CONSOLE_PORT": "3000"} {
-		if readConfValue(confPath(o.Dir), k) == "" {
+		if _, set := conf[k]; !set && existing[k] == "" {
 			conf[k] = v
 		}
 	}
@@ -534,6 +690,10 @@ func runSecretsInit(ctx context.Context, o initOpts, stdin io.Reader, out io.Wri
 		return fmt.Errorf("writing the client secret: %w", err)
 	}
 	fmt.Fprintf(out, "\nWrote %s (no secrets) and %s (mode 0400).\n", confPath(o.Dir), clientSecretPath(o.Dir))
+	if len(movedSettings) > 0 {
+		sort.Strings(movedSettings)
+		fmt.Fprintf(out, "Settings moved from the old file into bordo.conf: %s\n", strings.Join(movedSettings, ", "))
+	}
 
 	// 'bordo agent chat' authenticates to the agent with this token.
 	if err := config.Set("agent_token", values["BORDO_AGENT_TOKEN"]); err != nil {
@@ -542,7 +702,11 @@ func runSecretsInit(ctx context.Context, o initOpts, stdin io.Reader, out io.Wri
 	if createdConsole != "" {
 		fmt.Fprintf(out, "\nWeb console login. Username: bordo   Password: %s\n(shown once; read it again with 'bordo platform password')\n", createdConsole)
 	}
-	fmt.Fprintln(out, "\nNext: bordo platform install && bordo platform up")
+	if o.FromEnv != "" {
+		fmt.Fprintln(out, "\nNext: bordo upgrade   (restarts the stack with the new setup)")
+	} else {
+		fmt.Fprintln(out, "\nNext: bordo platform install && bordo platform up")
+	}
 	return nil
 }
 
@@ -891,11 +1055,15 @@ func requireConf(dir string) error {
 	if errConf == nil && errSec == nil {
 		return nil
 	}
-	msg := fmt.Sprintf("secrets are not set up in %s (missing %s).\nRun 'bordo secrets init' first (see docs/guides/secrets.md).", dir, missingList(errConf, errSec))
-	if _, err := os.Stat(filepath.Join(dir, ".env")); err == nil {
-		msg += fmt.Sprintf("\nThis directory still has a .env: move it with 'bordo secrets init ...' then 'bordo secrets import-env %s'.", filepath.Join(dir, ".env"))
+	legacy := filepath.Join(dir, ".env")
+	if _, err := os.Stat(legacy); err == nil {
+		return fmt.Errorf("This stack still uses a .env (%s; missing %s).\n"+
+			"Run 'bordo secrets init' once: it asks for your Infisical project and identities, moves the .env into Infisical and checks it.\n"+
+			"Then run 'bordo upgrade' (or 'bordo platform up'). Details: docs/guides/secrets.md.", legacy, missingList(errConf, errSec))
 	}
-	return errors.New(msg)
+	return fmt.Errorf("secrets are not set up in %s (missing %s).\n"+
+		"Run 'bordo secrets init' first (it asks for your Infisical project and identities; see docs/guides/secrets.md), then 'bordo platform install' or 'bordo upgrade'.",
+		dir, missingList(errConf, errSec))
 }
 
 func missingList(errConf, errSec error) string {

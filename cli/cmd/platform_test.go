@@ -32,11 +32,11 @@ func TestPlatformRefusesWithoutSecretsSetup(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "bordo secrets init") {
 		t.Fatalf("%v", err)
 	}
-	// A legacy .env gets a pointer to import-env.
+	// A legacy .env gets the one-command migration.
 	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("BORDO_INTERNAL_TOKEN=x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := requireConf(dir); err == nil || !strings.Contains(err.Error(), "import-env") {
+	if err := requireConf(dir); err == nil || !strings.Contains(err.Error(), "moves the .env into Infisical") || !strings.Contains(err.Error(), "bordo upgrade") {
 		t.Fatalf("%v", err)
 	}
 	// bordo.conf alone is not enough: the bootstrap secret is needed too.
