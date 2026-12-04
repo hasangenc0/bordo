@@ -291,9 +291,18 @@ final class MCPListModel: ObservableObject {
         do { replace(try await api.mcpReconnect(s.name)) } catch { self.error = error.localizedDescription }
     }
 
-    func signIn(_ s: MCPServer) async {
+    /// How a sign-in attempt ended. The catalog uses the same step, so it behaves exactly like the Sign in button.
+    enum SignInOutcome: Equatable {
+        case signedIn(MCPServer)
+        /// The person closed the sheet: nothing to report.
+        case cancelled
+        case failed(String)
+    }
+
+    /// The whole OAuth round trip for one server: start, browser, state check, complete. It updates the
+    /// list on success and touches nothing else, so each caller decides how to report the outcome.
+    func performSignIn(_ s: MCPServer) async -> SignInOutcome {
         working.insert(s.name); defer { working.remove(s.name) }
-        error = nil
         do {
             let start = try await api.mcpOAuthStart(name: s.name, redirectURI: oauthRedirectURI)
             guard let url = start.authorizationURL, url.scheme?.lowercased() == "https" else {
@@ -309,13 +318,25 @@ final class MCPListModel: ObservableObject {
             }
             let done = try await api.mcpOAuthComplete(state: st, code: cb.code, error: cb.error, errorDescription: cb.errorDescription)
             replace(done)
-            notice = "\(s.name) is signed in."
+            return .signedIn(done)
         } catch is OAuthCancelled {
-            // The person closed the sheet: nothing to report.
+            return .cancelled
         } catch {
-            self.error = error.localizedDescription
+            return .failed(error.localizedDescription)
         }
     }
+
+    func signIn(_ s: MCPServer) async {
+        error = nil
+        switch await performSignIn(s) {
+        case .signedIn: notice = "\(s.name) is signed in."
+        case .cancelled: break
+        case .failed(let message): error = message
+        }
+    }
+
+    /// Puts a server the agent just returned into the list (replacing the one with the same name).
+    func apply(_ s: MCPServer) { replace(s) }
 
     private func replace(_ s: MCPServer) {
         if let i = servers.firstIndex(where: { $0.name == s.name }) { servers[i] = s } else { servers.append(s) }

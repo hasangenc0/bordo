@@ -17,6 +17,8 @@ final class FakeConnectAPI: ConnectAPI, @unchecked Sendable {
     var deviceStatusFn: () throws -> DeviceStatus = { DeviceStatus(kind: .pending) }
     var saveTokenFn: (String) throws -> (String?, String?) = { _ in ("octocat", nil) }
     var serversFn: () throws -> [MCPServer] = { [] }
+    var catalogFn: () throws -> [CatalogEntry] = { [] }
+    var addCatalogFn: (String, String?) throws -> MCPServer = { id, _ in MCPServer(json: ["name": .string(id), "url": .string("https://mcp.example.com/\(id)"), "source": "app", "state": "connected"]) }
     var addFn: (JSON) throws -> MCPServer = { body in MCPServer(json: ["name": body["name"], "url": body["url"], "source": "app", "state": "connected"]) }
     var deleteFn: (String) throws -> Void = { _ in }
     var reconnectFn: (String) throws -> MCPServer = { n in MCPServer(json: ["name": .string(n), "state": "connected"]) }
@@ -39,6 +41,8 @@ final class FakeConnectAPI: ConnectAPI, @unchecked Sendable {
     func githubDeviceStatus() async throws -> DeviceStatus { rec("deviceStatus"); return try deviceStatusFn() }
     func githubSaveToken(_ token: String) async throws -> (login: String?, warning: String?) { rec("saveToken"); let r = try saveTokenFn(token); return (r.0, r.1) }
     func mcpServers() async throws -> [MCPServer] { rec("servers"); return try serversFn() }
+    func mcpCatalog() async throws -> [CatalogEntry] { rec("catalog"); return try catalogFn() }
+    func mcpAddFromCatalog(id: String, token: String?) async throws -> MCPServer { rec("addCatalog:\(id)"); return try addCatalogFn(id, token) }
     func mcpAdd(_ body: JSON) async throws -> MCPServer { rec("add"); return try addFn(body) }
     func mcpDelete(_ name: String) async throws { rec("delete:\(name)"); try deleteFn(name) }
     func mcpReconnect(_ name: String) async throws -> MCPServer { rec("reconnect:\(name)"); return try reconnectFn(name) }

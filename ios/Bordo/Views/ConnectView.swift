@@ -98,11 +98,13 @@ private struct GitHubSection: View {
 // MARK: MCP servers
 
 private struct MCPSection: View {
+    let api: any ConnectAPI
     @StateObject private var model: MCPListModel
     @State private var adding = false
     @State private var oauth = OAuthWebSession()
 
     init(api: any ConnectAPI) {
+        self.api = api
         let session = OAuthWebSession()
         _oauth = State(initialValue: session)
         _model = StateObject(wrappedValue: MCPListModel(api: api) { url, scheme in
@@ -115,7 +117,7 @@ private struct MCPSection: View {
             if let e = model.error { ErrorBanner(message: e).listRowInsets(.init()) }
             if let n = model.notice { Label(n, systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.green) }
             if model.loaded && model.servers.isEmpty {
-                Text("No MCP servers yet. Add one to give the agent more tools: GitHub, Google Workspace, Slack, your own.")
+                Text("No MCP servers yet. Pick one from the catalog to give the agent more tools: GitHub, Notion, Linear, Stripe and more.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             ForEach(model.servers) { s in
@@ -126,7 +128,15 @@ private struct MCPSection: View {
                         if s.canDelete { Button("Remove", role: .destructive) { Task { await model.delete(s) } } }
                     }
             }
-            Button { adding = true } label: { Label("Add MCP server", systemImage: "plus.circle") }
+            NavigationLink {
+                CatalogView(api: api, mcp: model)
+            } label: {
+                Label("Add from catalog", systemImage: "square.grid.2x2.fill").font(.headline)
+            }
+            Button { adding = true } label: {
+                Label("Add a custom server", systemImage: "slider.horizontal.3").font(.footnote)
+            }
+            .foregroundStyle(.secondary)
         } header: {
             Text("MCP servers")
         } footer: {
@@ -200,7 +210,7 @@ private struct AddMCPServerSheet: View {
                     TextField("https://…", text: $model.draft.url)
                         .keyboardType(.URL).textContentType(.URL)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
-                } footer: { Text("The server's MCP address. Many hosted servers (GitHub, Google Workspace) sign in with your account: add them without a token, then tap Sign in.") }
+                } footer: { Text("For your own server or one that is not in the catalog. The popular ones are in the catalog and need no address or header. A server that signs in with your account: add it without a token, then tap Sign in.") }
 
                 Section("Access token (optional)") {
                     SecureField("Bearer token", text: $model.draft.bearerToken)
@@ -230,7 +240,7 @@ private struct AddMCPServerSheet: View {
                 }
                 if let e = model.error { Section { ErrorBanner(message: e).listRowInsets(.init()) } }
             }
-            .navigationTitle("Add MCP server")
+            .navigationTitle("Add a custom server")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.draft = MCPDraft(); dismiss() } }

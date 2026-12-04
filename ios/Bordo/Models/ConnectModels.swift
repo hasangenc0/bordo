@@ -233,3 +233,143 @@ struct OpsStatus: Equatable {
 
     func canRestart(_ service: String) -> Bool { supervisor && restartable.contains(service) }
 }
+
+// MARK: MCP catalog
+
+/// How a catalog server signs in. Anything this app version does not know is kept as `.unknown` and
+/// shown disabled, so a newer agent can add kinds without breaking an older app.
+enum CatalogAuth: Equatable {
+    case oauth, none, token
+    case unknown(String)
+
+    init(_ raw: String) {
+        switch raw {
+        case "oauth": self = .oauth
+        case "none": self = .none
+        case "token": self = .token
+        default: self = .unknown(raw)
+        }
+    }
+}
+
+/// What the token sheet shows for a `token` entry. The agent builds the header itself; the app only
+/// sends the token, so none of these fields can change how it is used.
+struct CatalogToken: Equatable {
+    var label: String
+    var placeholder: String
+    var createURL: String
+    var help: String
+
+    init(json: JSON) {
+        let l = json["label"].str, p = json["placeholder"].str
+        label = l.isEmpty ? "Access token" : l
+        placeholder = p.isEmpty ? "Token" : p
+        createURL = json["create_url"].str
+        help = json["help"].str
+    }
+
+    static let fallback = CatalogToken(json: .null)
+
+    /// Only an https link is offered; anything else is dropped rather than opened.
+    var createLink: URL? {
+        guard let u = URL(string: createURL), u.scheme?.lowercased() == "https", u.host != nil else { return nil }
+        return u
+    }
+}
+
+/// One entry of `GET /integrations/catalog`.
+struct CatalogEntry: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let description: String
+    let category: String
+    let auth: CatalogAuth
+    let url: String
+    let token: CatalogToken?
+    /// Already added on the server (by address), as the catalog response says.
+    let installed: Bool
+    let state: MCPState?
+
+    /// An entry without an id cannot be added, so it is dropped instead of shown.
+    init?(json: JSON) {
+        let id = json["id"].str
+        guard !id.isEmpty else { return nil }
+        self.id = id
+        let n = json["name"].str
+        name = n.isEmpty ? id : n
+        description = json["description"].str
+        let c = json["category"].str
+        category = c.isEmpty ? CatalogEntry.otherCategory : c
+        auth = CatalogAuth(json["auth"].str)
+        url = json["url"].str
+        if case .object = json["token"] { token = CatalogToken(json: json["token"]) } else { token = nil }
+        installed = json["installed"].bool ?? false
+        let s = json["state"].str
+        state = s.isEmpty ? nil : MCPState(s)
+    }
+
+    static let otherCategory = "Other"
+
+    /// Can this app version connect it? An unknown sign-in kind cannot.
+    var isSupported: Bool {
+        if case .unknown = auth { return false }
+        return true
+    }
+
+    /// The first letter or digit of the name, for the avatar.
+    var monogram: String {
+        let c = name.first { $0.isLetter || $0.isNumber } ?? id.first { $0.isLetter || $0.isNumber }
+        return c.map { String($0).uppercased() } ?? "•"
+    }
+
+    /// Hue in 0..<1 derived from the id, the same on every launch (Swift's own hashing is not).
+    var hue: Double { stableHue(id) }
+}
+
+/// FNV-1a over the UTF-8 bytes, so an avatar keeps its colour across launches and devices.
+func stableHue(_ s: String) -> Double {
+    var h: UInt64 = 0xcbf29ce484222325
+    for b in s.utf8 { h ^= UInt64(b); h = h &* 0x100000001b3 }
+    return Double(h % 360) / 360.0
+}
+
+struct CatalogGroup: Identifiable, Equatable {
+    var id: String { category }
+    let category: String
+    let entries: [CatalogEntry]
+}
+
+/// How one catalog row looks right now.
+enum CatalogRowStatus: Equatable {
+    case available
+    case working
+    case connected(tools: Int?)
+    case needsSignIn
+    case failed(String)
+    /// Added, but in a state with no special treatment (disabled, restarting, unknown).
+    case added(String)
+    case unsupported
+}
+
+extension CatalogEntry {
+    static let categoryOrder = ["Code & DevOps", "Productivity", "Business"]
+
+    /// Groups in a fixed, sensible order (the known categories first, the rest alphabetical), entries by
+    /// name within each. Independent of the order the agent sent, which is only a courtesy.
+    static func grouped(_ entries: [CatalogEntry], matching query: String = "") -> [CatalogGroup] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let kept = q.isEmpty ? entries : entries.filter {
+            $0.name.lowercased().contains(q) || $0.description.lowercased().contains(q)
+                || $0.category.lowercased().contains(q) || $0.id.lowercased().contains(q)
+        }
+        let byCategory = Dictionary(grouping: kept, by: \.category)
+        func rank(_ c: String) -> Int { categoryOrder.firstIndex(of: c) ?? categoryOrder.count }
+        return byCategory.keys
+            .sorted { (rank($0), $0.lowercased()) < (rank($1), $1.lowercased()) }
+            .map { c in
+                CatalogGroup(category: c, entries: byCategory[c]!.sorted {
+                    ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id)
+                })
+            }
+    }
+}

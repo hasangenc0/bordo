@@ -9,6 +9,10 @@ protocol ConnectAPI: Sendable {
     func githubSaveToken(_ token: String) async throws -> (login: String?, warning: String?)
 
     func mcpServers() async throws -> [MCPServer]
+    /// The curated list of servers that can be connected without typing an address.
+    func mcpCatalog() async throws -> [CatalogEntry]
+    /// Adds a catalog entry by id. `token` is only for entries that sign in with one; it is sent, never kept.
+    func mcpAddFromCatalog(id: String, token: String?) async throws -> MCPServer
     func mcpAdd(_ body: JSON) async throws -> MCPServer
     func mcpDelete(_ name: String) async throws
     func mcpReconnect(_ name: String) async throws -> MCPServer
@@ -52,6 +56,16 @@ extension AgentClient: ConnectAPI {
 
     func mcpServers() async throws -> [MCPServer] {
         try await send("/integrations/mcp")["servers"].array.map(MCPServer.init)
+    }
+
+    func mcpCatalog() async throws -> [CatalogEntry] {
+        try await send("/integrations/catalog")["entries"].array.compactMap(CatalogEntry.init(json:))
+    }
+
+    func mcpAddFromCatalog(id: String, token: String?) async throws -> MCPServer {
+        var body: [String: JSON] = ["id": .string(id)]
+        if let token, !token.isEmpty { body["token"] = .string(token) }
+        return MCPServer(json: try await send("/integrations/mcp/catalog", method: "POST", body: .object(body)))
     }
 
     func mcpAdd(_ body: JSON) async throws -> MCPServer {
