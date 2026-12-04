@@ -22,7 +22,9 @@ var embeddedCatalog []byte
 
 const maxCatalogToken = 4096
 
-var catalogAuths = map[string]bool{"oauth": true, "none": true, "token": true}
+// auth kinds: oauth (the app signs in with the provider), none, token (the user pastes one) and github
+// (Bordo's own GitHub login is the bearer; the token object is the manual fallback).
+var catalogAuths = map[string]bool{"oauth": true, "none": true, "token": true, "github": true}
 
 // catalogToken says how to ask the user for a token and where to create one.
 type catalogToken struct {
@@ -39,7 +41,7 @@ type catalogEntry struct {
 	Name        string        `json:"name"`
 	Description string        `json:"description"`
 	Category    string        `json:"category"`
-	Auth        string        `json:"auth"` // oauth, none, token
+	Auth        string        `json:"auth"` // oauth, none, token, github
 	URL         string        `json:"url"`
 	Token       *catalogToken `json:"token,omitempty"`
 }
@@ -96,7 +98,7 @@ func validateCatalog(entries []catalogEntry) error {
 			return fmt.Errorf("catalog: duplicate url for %s", e.ID)
 		}
 		ids[e.ID], urls[normalizeURL(e.URL)] = true, true
-		if e.Auth == "token" {
+		if e.Auth == "token" || e.Auth == "github" {
 			t := e.Token
 			if t == nil || t.Header == "" || t.Label == "" || t.Placeholder == "" || t.Help == "" || t.CreateURL == "" {
 				return fmt.Errorf("catalog: token entry %s is incomplete", e.ID)
@@ -205,7 +207,12 @@ func (i *integrations) catalogAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	spec := addSpec{Name: e.ID, URL: e.URL}
-	switch e.Auth {
+	// A github entry takes a pasted token like a token entry; without one it uses Bordo's GitHub login.
+	authKind := e.Auth
+	if e.Auth == "github" && strings.TrimSpace(req.Token) != "" {
+		authKind = "token"
+	}
+	switch authKind {
 	case "oauth":
 		if strings.TrimSpace(req.Token) != "" {
 			fail(w, http.StatusBadRequest, "this server signs in with your account, not a token")
@@ -217,6 +224,24 @@ func (i *integrations) catalogAdd(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadRequest, "this server does not use a token")
 			return
 		}
+	case "github":
+		if i.gh == nil {
+			fail(w, http.StatusServiceUnavailable, "GitHub sign-in is not available on this server")
+			return
+		}
+		_, connected, err := i.gh.Token(r.Context())
+		switch {
+		case err != nil:
+			// The reason is not logged: it comes from another service and must never be able to carry a token.
+			i.log.Warn("integrations: could not check the GitHub login")
+			fail(w, http.StatusBadGateway, "could not check whether GitHub is connected")
+			return
+		case !connected:
+			// The only error with a machine-readable code: the app answers it by running the GitHub sign-in.
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "GitHub is not connected yet: connect it first", "code": "github_not_connected"})
+			return
+		}
+		spec.GitHub = true
 	case "token":
 		tok, err := checkCatalogToken(req.Token)
 		if err != nil {

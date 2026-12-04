@@ -176,6 +176,9 @@ func newEnvAt(t *testing.T, w *world, home string, logs *bytes.Buffer) *env {
 	testIntegrationsInit = func(i *integrations) {
 		i.allowLoopback = true
 		i.oauth = &mcpauth.Client{HTTP: &http.Client{Timeout: 10 * time.Second}, AllowHTTP: true, ClientName: "Bordo"}
+		if testGitHubLogin != nil {
+			i.gh = testGitHubLogin
+		}
 	}
 	t.Cleanup(func() { testIntegrationsInit = nil })
 	i, err := newIntegrations(&Server{home: home, mcp: mgr, logger: logger})

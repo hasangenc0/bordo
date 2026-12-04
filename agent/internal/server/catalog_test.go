@@ -78,7 +78,7 @@ func TestEmbeddedCatalogIsValidAndUsable(t *testing.T) {
 	for _, e := range entries {
 		seen[e.Auth]++
 	}
-	for _, a := range []string{"oauth", "none", "token"} {
+	for _, a := range []string{"oauth", "none", "github"} {
 		if seen[a] == 0 {
 			t.Errorf("no %s entry", a)
 		}

@@ -56,7 +56,7 @@ type appServer struct {
 	Name        string   `json:"name"`
 	URL         string   `json:"url"`
 	AutoApprove bool     `json:"auto_approve,omitempty"`
-	Auth        string   `json:"auth"` // none, header, oauth
+	Auth        string   `json:"auth"` // none, header, oauth, github (the control plane's GitHub login)
 	HeaderNames []string `json:"header_names,omitempty"`
 }
 
@@ -75,6 +75,12 @@ type integrations struct {
 
 	mu   sync.Mutex // guards apps and the config file
 	apps map[string]*appServer
+
+	// gh is Bordo's GitHub login (the control plane's); ghSrc holds one token source per server that
+	// uses it. Tests replace gh with a fake.
+	gh    githubLogin
+	ghMu  sync.Mutex
+	ghSrc map[string]*githubTokens
 
 	// allowLoopback lets tests use plain-http servers on loopback. Production never sets it.
 	allowLoopback bool
@@ -103,6 +109,10 @@ func newIntegrations(s *Server) (*integrations, error) {
 	i := &integrations{
 		log: log, mcp: s.mcp, oauth: mcpauth.New(), pending: mcpauth.NewStore(),
 		path: filepath.Join(home, appConfigFile), apps: map[string]*appServer{}, loaded: make(chan struct{}),
+		ghSrc: map[string]*githubTokens{},
+	}
+	if s.cpClient != nil {
+		i.gh = &cpGitHubLogin{cp: s.cpClient}
 	}
 	v, err := vault.Open(filepath.Join(home, vaultFile), os.Getenv("BORDO_TOKEN"))
 	if err != nil {
@@ -226,8 +236,11 @@ func (i *integrations) loadAll(ctx context.Context) {
 // serverConfig is the manager configuration for a saved server, without headers.
 func (i *integrations) serverConfig(a *appServer) mcpclient.ServerConfig {
 	cfg := mcpclient.ServerConfig{Type: "http", URL: a.URL, AutoApprove: a.AutoApprove, Trusted: i.allowLoopback}
-	if a.Auth == "oauth" {
+	switch a.Auth {
+	case "oauth":
 		cfg.Auth = &vaultTokens{i: i, name: a.Name}
+	case "github":
+		cfg.Auth = i.githubSource(a.Name)
 	}
 	return cfg
 }
@@ -300,6 +313,11 @@ func (t *vaultTokens) Invalidate(rejected string) {
 
 // scrub removes every stored secret of a server from text that is about to leave the process.
 func (i *integrations) scrub(name, s string) string {
+	if src := i.githubSourceFor(name); src != nil && s != "" {
+		if tok := src.peek(); len(tok) >= 6 {
+			s = strings.ReplaceAll(s, tok, "[redacted]")
+		}
+	}
 	if s == "" || i.vault == nil {
 		return s
 	}
@@ -359,6 +377,9 @@ func (i *integrations) viewOf(name string) (apiServer, bool) {
 	v := i.view(st)
 	if app != nil { // the saved kind is authoritative once a sign-in has been set up
 		v.Auth = app.Auth
+		if app.Auth == "github" && v.State == "needs_auth" {
+			v.Error = i.githubHint(name)
+		}
 	}
 	return v, true
 }
@@ -490,6 +511,7 @@ type addSpec struct {
 	URL         string
 	Headers     map[string]string
 	OAuth       *oauthReq
+	GitHub      bool // use Bordo's GitHub login as the bearer (no credential is stored)
 	AutoApprove bool
 }
 
@@ -512,6 +534,8 @@ func (i *integrations) addServer(ctx context.Context, spec addSpec) (apiServer, 
 		sort.Strings(app.HeaderNames)
 	case spec.OAuth != nil:
 		app.Auth = "oauth"
+	case spec.GitHub:
+		app.Auth = "github"
 	}
 
 	i.mu.Lock()
@@ -633,6 +657,10 @@ func (i *integrations) oauthStart(w http.ResponseWriter, r *http.Request) {
 	}
 	if app.Auth == "header" {
 		fail(w, http.StatusBadRequest, "this server uses a header token, not a sign-in; remove it and add it again to change that")
+		return
+	}
+	if app.Auth == "github" {
+		fail(w, http.StatusBadRequest, "this server uses your Bordo GitHub login: connect GitHub in the app instead")
 		return
 	}
 	if i.vault == nil {
