@@ -61,7 +61,7 @@ private struct GitHubSection: View {
                     Button { Task { await model.begin() } } label: { Label("Connect with GitHub", systemImage: "link") }
                         .disabled(model.busy)
                 } else {
-                    Text("One-tap login needs a GitHub OAuth App with Device Flow enabled; its client id goes in BORDO_GITHUB_CLIENT_ID in the server's bordo.conf. Until then, paste a token.")
+                    Text("One-tap GitHub login is not available on this server (it was configured with a GitHub OAuth App that has no Device Flow). Paste a token instead.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }

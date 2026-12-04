@@ -17,7 +17,10 @@ struct CatalogView: View {
             ForEach(model.groups) { group in
                 Section(group.category) {
                     ForEach(group.entries) { entry in
-                        CatalogRow(entry: entry, status: model.status(of: entry)) { Task { await model.tap(entry) } }
+                        CatalogRow(entry: entry, status: model.status(of: entry),
+                                   offersToken: model.offersToken(entry),
+                                   tap: { Task { await model.tap(entry) } },
+                                   useToken: { model.openTokenSheet(entry) })
                     }
                 }
             }
@@ -34,9 +37,17 @@ struct CatalogView: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $model.search, prompt: "Search servers")
         .refreshable { await model.load() }
-        .task { await model.load() }
+        .task {
+            await model.load()
+            await model.resumePendingGitHub()
+        }
+        // The GitHub login is polled from here, so it stops when this screen goes away and resumes next time.
+        .task(id: model.githubFlowEntry?.id) { await model.driveGitHubFlow() }
         .sheet(item: $model.tokenEntry, onDismiss: { model.cancelTokenSheet() }) { entry in
             CatalogTokenSheet(model: model, entry: entry)
+        }
+        .sheet(item: $model.githubFlowEntry, onDismiss: { model.dismissGitHubFlow() }) { entry in
+            GitHubLoginSheet(github: model.github, entry: entry) { model.dismissGitHubFlow() }
         }
     }
 }
@@ -46,13 +57,24 @@ struct CatalogView: View {
 private struct CatalogRow: View {
     let entry: CatalogEntry
     let status: CatalogRowStatus
+    /// GitHub only: the connected login did not work, so a pasted token is offered under the row.
+    var offersToken = false
     let tap: () -> Void
+    var useToken: () -> Void = {}
 
     var body: some View {
-        if tappable {
-            Button(action: tap) { content }.buttonStyle(.plain)
-        } else {
-            content
+        VStack(alignment: .leading, spacing: 8) {
+            if tappable {
+                Button(action: tap) { content }.buttonStyle(.plain)
+            } else {
+                content
+            }
+            if offersToken {
+                Button("Use a personal access token instead", action: useToken)
+                    .font(.footnote.weight(.medium))
+                    .buttonStyle(.borderless)
+                    .padding(.leading, 52) // lines up under the name, past the avatar
+            }
         }
     }
 
@@ -177,6 +199,56 @@ private struct CatalogTokenSheet: View {
                     }
                 }
             }
+        }
+    }
+}
+
+
+// MARK: GitHub login sheet
+
+/// Shown while a GitHub login is waiting for the person: the code, a link to github.com, and Cancel.
+/// The same screen logic as the GitHub section; the catalog adds the server by itself when it finishes.
+private struct GitHubLoginSheet: View {
+    @ObservedObject var github: GitHubConnectModel
+    let entry: CatalogEntry
+    let cancel: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    switch github.phase {
+                    case .waiting(let start):
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Open GitHub and enter this code:").font(.footnote).foregroundStyle(.secondary)
+                            HStack {
+                                Text(start.userCode).font(.system(.title, design: .monospaced).weight(.semibold)).textSelection(.enabled)
+                                Spacer()
+                                CopyButton(text: start.userCode)
+                            }
+                            if let url = start.verificationURL {
+                                Link(destination: url) { Label("Open \(url.host ?? "github.com")\(url.path)", systemImage: "arrow.up.right.square") }
+                            } else {
+                                Text(start.verificationURI).font(.footnote).textSelection(.enabled)
+                            }
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text("Waiting for you to authorize. This updates by itself.").font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    case .connected:
+                        Label("GitHub connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    default:
+                        HStack { ProgressView(); Text("Asking GitHub for a code…").foregroundStyle(.secondary) }
+                    }
+                } footer: {
+                    Text("You sign in on github.com and approve Bordo. The \(entry.name) tools then use the same login, so there is no token to paste.")
+                }
+            }
+            .navigationTitle("Sign in to GitHub")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) } }
         }
     }
 }

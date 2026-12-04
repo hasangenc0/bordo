@@ -1,5 +1,23 @@
 import Foundation
 
+/// Why adding a catalog entry failed. `code` is the machine-readable reason the agent may send next to
+/// its message; the app acts on it (`github_not_connected` starts the GitHub login) and shows `message`.
+struct CatalogAddError: LocalizedError, Equatable {
+    let status: Int
+    let message: String
+    let code: String?
+    var errorDescription: String? { message }
+
+    static let gitHubNotConnected = "github_not_connected"
+    var isGitHubNotConnected: Bool { code == Self.gitHubNotConnected }
+
+    /// Builds the error from the agent's answer. Pure, so a test can feed it a 409 body.
+    static func from(status: Int, json: JSON) -> CatalogAddError {
+        let message = json["error"].string ?? (status == 401 ? "The agent rejected the agent token." : "Request failed (\(status))")
+        return CatalogAddError(status: status, message: message, code: json["code"].string.flatMap { $0.isEmpty ? nil : $0 })
+    }
+}
+
 /// What the Connect screens need from the agent. `AgentClient` implements it; tests use a fake.
 protocol ConnectAPI: Sendable {
     func githubStatus() async throws -> GitHubStatus
@@ -62,10 +80,31 @@ extension AgentClient: ConnectAPI {
         try await send("/integrations/catalog")["entries"].array.compactMap(CatalogEntry.init(json:))
     }
 
+    /// Own session, because `send` keeps only an error's message and this call needs its `code` too.
+    /// Same settings as the agent client: loopback only, never through a system proxy.
+    private static let catalogSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 30
+        cfg.waitsForConnectivity = false
+        cfg.connectionProxyDictionary = [:]
+        return URLSession(configuration: cfg)
+    }()
+
     func mcpAddFromCatalog(id: String, token: String?) async throws -> MCPServer {
         var body: [String: JSON] = ["id": .string(id)]
         if let token, !token.isEmpty { body["token"] = .string(token) }
-        return MCPServer(json: try await send("/integrations/mcp/catalog", method: "POST", body: .object(body)))
+        let (data, resp): (Data, URLResponse)
+        do {
+            (data, resp) = try await Self.catalogSession.data(for: request("/integrations/mcp/catalog", method: "POST", body: .object(body)))
+        } catch let e as URLError where e.code == .cancelled {
+            throw e
+        } catch {
+            throw AgentError(status: 0, message: "Can't reach the agent through the tunnel.")
+        }
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let json = JSON.parse(data) ?? .null
+        guard (200..<300).contains(status) else { throw CatalogAddError.from(status: status, json: json) }
+        return MCPServer(json: json)
     }
 
     func mcpAdd(_ body: JSON) async throws -> MCPServer {

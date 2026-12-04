@@ -394,6 +394,285 @@ final class CatalogModelTests: XCTestCase {
     }
 }
 
+// MARK: - GitHub: reuse Bordo's own login
+
+private let ghNoSleep: Sleeper = { _ in }
+
+private func ghEntry() -> CatalogEntry { entry("github", name: "GitHub", auth: "github", category: "Code & DevOps", token: true) }
+
+final class CatalogGitHubParsingTests: XCTestCase {
+    func testGitHubAuthKindIsSupportedAndKeepsItsTokenFallback() {
+        let e = ghEntry()
+        XCTAssertEqual(e.auth, .github); XCTAssertTrue(e.isSupported)
+        XCTAssertEqual(e.token?.placeholder, "ghp_…", "the manual token spec is still there")
+        XCTAssertEqual(MCPAuth("github"), .github)
+        XCTAssertFalse(CatalogEntry(json: ["id": "x", "auth": "githubby"])!.isSupported, "truly unknown kinds stay unsupported")
+    }
+
+    func testConflictCodeIsParsedFromTheAgentAnswer() throws {
+        let j = try XCTUnwrap(JSON.parse(#"{"error":"GitHub is not connected to Bordo yet.","code":"github_not_connected"}"#))
+        let e = CatalogAddError.from(status: 409, json: j)
+        XCTAssertEqual(e.status, 409); XCTAssertEqual(e.message, "GitHub is not connected to Bordo yet.")
+        XCTAssertEqual(e.code, "github_not_connected"); XCTAssertTrue(e.isGitHubNotConnected)
+        XCTAssertEqual(e.localizedDescription, "GitHub is not connected to Bordo yet.")
+    }
+
+    func testOtherConflictsAndMissingFieldsAreNotTheGitHubCase() throws {
+        let taken = CatalogAddError.from(status: 409, json: try XCTUnwrap(JSON.parse(#"{"error":"a server with that name already exists"}"#)))
+        XCTAssertNil(taken.code); XCTAssertFalse(taken.isGitHubNotConnected)
+        XCTAssertFalse(CatalogAddError.from(status: 409, json: try XCTUnwrap(JSON.parse(#"{"error":"x","code":""}"#))).isGitHubNotConnected)
+        XCTAssertEqual(CatalogAddError.from(status: 500, json: .null).message, "Request failed (500)")
+        XCTAssertEqual(CatalogAddError.from(status: 401, json: .null).message, "The agent rejected the agent token.")
+    }
+}
+
+@MainActor
+final class CatalogGitHubTests: XCTestCase {
+    final class World {
+        var servers: [MCPServer] = []
+        var loggedIn = false
+        var deviceStatus: [DeviceStatus] = []   // consumed one per poll; the last one repeats
+    }
+
+    override func setUp() async throws {
+        GitHubConnectModel.pending = nil
+        CatalogModel.pendingGitHubEntry = nil
+    }
+    override func tearDown() async throws {
+        GitHubConnectModel.pending = nil
+        CatalogModel.pendingGitHubEntry = nil
+    }
+
+    func make(_ api: FakeConnectAPI, _ world: World, deviceReady: Bool = true) -> CatalogModel {
+        api.catalogFn = { [ghEntry()] }
+        api.serversFn = { world.servers }
+        api.githubStatusFn = { GitHubStatus(connected: world.loggedIn, deviceReady: deviceReady, login: world.loggedIn ? "octocat" : nil) }
+        api.deviceStatusFn = {
+            if world.deviceStatus.count > 1 { return world.deviceStatus.removeFirst() }
+            return world.deviceStatus.first ?? DeviceStatus(kind: .pending)
+        }
+        api.addCatalogFn = { id, token in
+            let s = server(id, tools: 41, auth: token == nil ? "github" : "header")
+            world.servers = [s]
+            return s
+        }
+        api.deleteFn = { n in world.servers.removeAll { $0.name == n } }
+        api.reconnectFn = { n in let s = server(n, tools: 41, auth: "github"); world.servers = [s]; return s }
+        let mcp = MCPListModel(api: api) { _, _ in callbackOK }
+        return CatalogModel(api: api, mcp: mcp, github: GitHubConnectModel(api: api, sleep: ghNoSleep))
+    }
+
+    private func adds(_ api: FakeConnectAPI) -> Int { api.calls.filter { $0 == "addCatalog:github" }.count }
+
+    // Already logged in to GitHub with Bordo: one tap, one add, no browser.
+    func testConnectedGitHubIsAddedWithASingleRequest() async {
+        let api = FakeConnectAPI(); let w = World(); w.loggedIn = true
+        let m = make(api, w); await m.load()
+        await m.tap(m.entries[0])
+        XCTAssertEqual(adds(api), 1)
+        XCTAssertFalse(api.calls.contains("deviceStart")); XCTAssertNil(m.githubFlowEntry)
+        XCTAssertEqual(m.status(of: m.entries[0]), .connected(tools: 41))
+        XCTAssertTrue(m.rowErrors.isEmpty); XCTAssertNil(m.tokenEntry)
+    }
+
+    // Not logged in: the device flow runs, and the add happens by itself when the person has approved.
+    func testNotConnectedRunsTheDeviceFlowThenAddsAutomatically() async {
+        let api = FakeConnectAPI(); let w = World()
+        let m = make(api, w); await m.load()
+        await m.tap(m.entries[0])
+        // The sheet is up with the code; nothing was added yet.
+        XCTAssertEqual(m.githubFlowEntry?.id, "github")
+        if case .waiting(let start) = m.github.phase { XCTAssertEqual(start.userCode, "ABCD-1234") } else { XCTFail("expected a waiting login, got \(m.github.phase)") }
+        XCTAssertEqual(adds(api), 0)
+        XCTAssertEqual(m.status(of: m.entries[0]), .working, "the row shows progress while the sheet is up")
+        XCTAssertEqual(CatalogModel.pendingGitHubEntry, "github")
+
+        // The person approves on github.com: still pending once, then connected.
+        w.deviceStatus = [DeviceStatus(kind: .pending), DeviceStatus(kind: .connected, login: "octocat")]
+        api.deviceStatusFn = { w.deviceStatus.count > 1 ? w.deviceStatus.removeFirst() : w.deviceStatus[0] }
+        api.githubStatusFn = { GitHubStatus(connected: true, deviceReady: true, login: "octocat") }
+        w.loggedIn = true
+        await m.driveGitHubFlow()
+
+        XCTAssertEqual(adds(api), 1, "retried automatically, exactly once")
+        XCTAssertNil(m.githubFlowEntry); XCTAssertNil(CatalogModel.pendingGitHubEntry); XCTAssertNil(GitHubConnectModel.pending)
+        XCTAssertEqual(m.status(of: m.entries[0]), .connected(tools: 41))
+        XCTAssertTrue(m.rowErrors.isEmpty)
+    }
+
+    func testTappingAgainWhileTheLoginIsWaitingDoesNotStartASecondOne() async {
+        let api = FakeConnectAPI(); let m = make(api, World()); await m.load()
+        await m.tap(m.entries[0]); await m.tap(m.entries[0])
+        XCTAssertEqual(api.calls.filter { $0 == "deviceStart" }.count, 1)
+    }
+
+    func testPollingToleratesDroppedRequests() async {
+        let api = FakeConnectAPI(); let w = World()
+        let m = make(api, w); await m.load(); await m.tap(m.entries[0])
+        var n = 0
+        api.deviceStatusFn = { n += 1; if n <= 3 { throw AgentError(status: 0, message: "Can't reach the agent through the tunnel.") }; return DeviceStatus(kind: .connected, login: "octocat") }
+        api.githubStatusFn = { GitHubStatus(connected: true, deviceReady: true, login: "octocat") }
+        await m.driveGitHubFlow()
+        XCTAssertEqual(adds(api), 1); XCTAssertTrue(m.rowErrors.isEmpty, "a dropped tunnel is not a failure")
+    }
+
+    // This server cannot do the device flow: straight to the token sheet.
+    func testDeviceFlowUnavailableGoesStraightToTheTokenSheet() async {
+        let api = FakeConnectAPI(); let m = make(api, World(), deviceReady: false); await m.load()
+        await m.tap(m.entries[0])
+        XCTAssertEqual(m.tokenEntry?.id, "github")
+        XCTAssertFalse(api.calls.contains("deviceStart")); XCTAssertEqual(adds(api), 0); XCTAssertNil(m.githubFlowEntry)
+        XCTAssertNotEqual(m.status(of: m.entries[0]), .working, "the row is not stuck")
+    }
+
+    // The status call fails, so the app tries the add; the agent answers 409 github_not_connected: log in.
+    func testNotConnectedAnswerFromTheAgentStartsTheLogin() async {
+        let api = FakeConnectAPI(); let w = World(); let m = make(api, w); await m.load()
+        var statusCalls = 0
+        api.githubStatusFn = { statusCalls += 1; if statusCalls == 1 { throw AgentError(status: 502, message: "agent unreachable") }; return GitHubStatus(connected: false, deviceReady: true) }
+        var addTries = 0
+        api.addCatalogFn = { id, _ in
+            addTries += 1
+            if addTries == 1 { throw CatalogAddError(status: 409, message: "GitHub is not connected to Bordo yet.", code: "github_not_connected") }
+            let s = server(id, tools: 41, auth: "github"); w.servers = [s]; return s
+        }
+        await m.tap(m.entries[0])
+        XCTAssertEqual(addTries, 1)
+        XCTAssertEqual(m.githubFlowEntry?.id, "github", "the login started")
+        XCTAssertTrue(api.calls.contains("deviceStart"))
+
+        api.githubStatusFn = { GitHubStatus(connected: true, deviceReady: true, login: "octocat") }
+        api.deviceStatusFn = { DeviceStatus(kind: .connected, login: "octocat") }
+        await m.driveGitHubFlow()
+        XCTAssertEqual(addTries, 2, "the add was retried after the login")
+        XCTAssertEqual(m.status(of: m.entries[0]), .connected(tools: 41))
+    }
+
+    func testANameConflictWithoutTheCodeIsJustAMessage() async {
+        let api = FakeConnectAPI(); let w = World(); w.loggedIn = true; let m = make(api, w); await m.load()
+        api.addCatalogFn = { _, _ in throw CatalogAddError(status: 409, message: "a server with that name already exists", code: nil) }
+        await m.tap(m.entries[0])
+        XCTAssertEqual(m.status(of: m.entries[0]), .failed("a server with that name already exists"))
+        XCTAssertFalse(api.calls.contains("deviceStart")); XCTAssertNil(m.githubFlowEntry)
+    }
+
+    // GitHub's MCP server did not take the login: offer a personal access token, and make the token path work.
+    func testRejectedLoginOffersATokenAndTheTokenReplacesTheServer() async {
+        let api = FakeConnectAPI(); let w = World(); w.loggedIn = true; let m = make(api, w); await m.load()
+        let hint = "GitHub did not accept the connected login. Use a personal access token instead."
+        api.addCatalogFn = { id, token in
+            if token == nil { let s = server(id, state: "needs_auth", error: hint, auth: "github"); w.servers = [s]; return s }
+            let s = server(id, tools: 41, auth: "header"); w.servers = [s]; return s
+        }
+        await m.tap(m.entries[0])
+        XCTAssertEqual(m.status(of: m.entries[0]), .failed(hint))
+        XCTAssertTrue(m.offersToken(m.entries[0]), "the row offers a personal access token")
+        XCTAssertNil(m.tokenEntry, "but does not open the sheet by itself")
+
+        m.openTokenSheet(m.entries[0])                      // the 'Use a personal access token instead' button
+        XCTAssertEqual(m.tokenEntry?.id, "github")
+        m.token = "  ghp_secret  "
+        let ok = await m.submitToken()
+        XCTAssertTrue(ok)
+        let c = api.calls
+        XCTAssertLessThan(c.firstIndex(of: "delete:github")!, c.lastIndex(of: "addCatalog:github")!, "the stale server is removed before the token add")
+        XCTAssertEqual(m.token, ""); XCTAssertNil(m.tokenEntry); XCTAssertEqual(m.github.token, "")
+        XCTAssertEqual(m.status(of: m.entries[0]), .connected(tools: 41))
+        XCTAssertFalse(m.offersToken(m.entries[0]))
+    }
+
+    func testTokenIsNotOfferedOnRowsThatAreNotGitHubOrNotBroken() async {
+        let api = FakeConnectAPI(); let w = World(); w.loggedIn = true; let m = make(api, w); await m.load()
+        XCTAssertFalse(m.offersToken(m.entries[0]), "available: just tap")
+        await m.tap(m.entries[0])
+        XCTAssertFalse(m.offersToken(m.entries[0]), "connected")
+        XCTAssertFalse(m.offersToken(entry("notion", state: "failed")), "other servers have no token fallback")
+    }
+
+    func testRetryOnABrokenGitHubServerReconnectsItWithoutAddingAgain() async {
+        let api = FakeConnectAPI(); let w = World(); w.loggedIn = true; let m = make(api, w)
+        w.servers = [server("github", state: "needs_auth", error: "token rejected", auth: "github")]
+        await m.load()
+        await m.tap(m.entries[0])
+        XCTAssertTrue(api.calls.contains("reconnect:github")); XCTAssertEqual(adds(api), 0)
+        XCTAssertEqual(m.status(of: m.entries[0]), .connected(tools: 41))
+    }
+
+    // A person who closes the sheet has not made a mistake.
+    func testCancellingTheLoginIsNotAnError() async {
+        let api = FakeConnectAPI(); let w = World(); let m = make(api, w); await m.load()
+        await m.tap(m.entries[0])
+        XCTAssertNotNil(m.githubFlowEntry)
+        m.dismissGitHubFlow()
+        XCTAssertNil(m.githubFlowEntry); XCTAssertNil(CatalogModel.pendingGitHubEntry); XCTAssertNil(GitHubConnectModel.pending)
+        XCTAssertEqual(m.github.phase, .idle)
+        XCTAssertNil(m.rowErrors["github"]); XCTAssertNil(m.error)
+        XCTAssertEqual(m.status(of: m.entries[0]), .available, "back to where it started")
+        await m.driveGitHubFlow()                            // the view's task ends after a cancel
+        XCTAssertEqual(adds(api), 0)
+        // And it can be started again.
+        await m.tap(m.entries[0])
+        XCTAssertEqual(api.calls.filter { $0 == "deviceStart" }.count, 2)
+    }
+
+    func testDeniedOrExpiredLoginShowsTheReasonAndStillOffersAToken() async {
+        let api = FakeConnectAPI(); let w = World(); let m = make(api, w); await m.load()
+        await m.tap(m.entries[0])
+        api.deviceStatusFn = { DeviceStatus(kind: .denied) }
+        await m.driveGitHubFlow()
+        XCTAssertEqual(m.status(of: m.entries[0]), .failed("GitHub login was denied."))
+        XCTAssertTrue(m.offersToken(m.entries[0]))
+        XCTAssertNil(m.githubFlowEntry); XCTAssertEqual(adds(api), 0)
+    }
+
+    func testStartFailureIsReportedOnTheRow() async {
+        let api = FakeConnectAPI(); let w = World(); let m = make(api, w); await m.load()
+        api.deviceStartFn = { throw AgentError(status: 502, message: "GitHub is unreachable") }
+        await m.tap(m.entries[0])
+        XCTAssertEqual(m.status(of: m.entries[0]), .failed("GitHub is unreachable"))
+        XCTAssertNil(m.githubFlowEntry)
+    }
+
+    // The app went to github.com and came back: the screen was rebuilt, but the login carries on.
+    func testRebuiltScreenResumesTheLoginInProgress() async {
+        let api = FakeConnectAPI(); let w = World()
+        let first = make(api, w); await first.load(); await first.tap(first.entries[0])
+        XCTAssertNotNil(GitHubConnectModel.pending)
+        let starts = api.calls.filter { $0 == "deviceStart" }.count
+
+        let second = make(api, w)           // a fresh model, as after the tunnel was rebuilt
+        await second.load()
+        await second.resumePendingGitHub()
+        XCTAssertEqual(second.githubFlowEntry?.id, "github", "the sheet is back")
+        if case .waiting(let s) = second.github.phase { XCTAssertEqual(s.userCode, "ABCD-1234") } else { XCTFail("not waiting: \(second.github.phase)") }
+        XCTAssertEqual(api.calls.filter { $0 == "deviceStart" }.count, starts, "no new code was requested")
+
+        api.deviceStatusFn = { DeviceStatus(kind: .connected, login: "octocat") }
+        api.githubStatusFn = { GitHubStatus(connected: true, deviceReady: true, login: "octocat") }
+        await second.driveGitHubFlow()
+        XCTAssertEqual(adds(api), 1); XCTAssertEqual(second.status(of: second.entries[0]), .connected(tools: 41))
+    }
+
+    func testLoginThatFinishedWhileAwayIsCompletedOnReturn() async {
+        let api = FakeConnectAPI(); let w = World(); w.loggedIn = true
+        let m = make(api, w); await m.load()
+        CatalogModel.pendingGitHubEntry = "github"          // the login was started before the app left
+        await m.resumePendingGitHub()
+        XCTAssertEqual(adds(api), 1); XCTAssertNil(CatalogModel.pendingGitHubEntry)
+        XCTAssertEqual(m.status(of: m.entries[0]), .connected(tools: 41))
+    }
+
+    func testNothingToResumeDoesNothing() async {
+        let api = FakeConnectAPI(); let m = make(api, World()); await m.load()
+        let before = api.calls.count
+        await m.resumePendingGitHub()
+        XCTAssertEqual(api.calls.count, before)
+        CatalogModel.pendingGitHubEntry = "github"          // pending, but the login neither runs nor finished
+        await m.resumePendingGitHub()
+        XCTAssertNil(CatalogModel.pendingGitHubEntry); XCTAssertNil(m.githubFlowEntry)
+    }
+}
+
 // MARK: - Screenshot (opt-in)
 
 final class CatalogSnapshotTests: XCTestCase {
@@ -405,7 +684,7 @@ final class CatalogSnapshotTests: XCTestCase {
                        server("sentry", state: "failed", error: "The provider refused the sign-in.")]
         api.serversFn = { servers }
         api.catalogFn = {
-            [entry("github", name: "GitHub", auth: "token", category: "Code & DevOps", token: true, desc: "Repositories, issues, pull requests, code search"),
+            [entry("github", name: "GitHub", auth: "github", category: "Code & DevOps", token: true, desc: "Repositories, issues, pull requests, code search"),
              entry("sentry", name: "Sentry", category: "Code & DevOps", desc: "Investigate errors and performance issues"),
              entry("vercel", name: "Vercel", category: "Code & DevOps", desc: "Projects, deployments and logs"),
              entry("context7", name: "Context7", auth: "none", category: "Code & DevOps", desc: "Up-to-date library documentation and code examples"),

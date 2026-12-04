@@ -116,12 +116,15 @@ enum MCPState: Equatable {
 
 enum MCPAuth: Equatable {
     case none, header, oauth
+    /// Signs in with Bordo's own GitHub login (the GitHub catalog entry).
+    case github
     case unknown(String)
     init(_ raw: String) {
         switch raw {
         case "none", "": self = .none
         case "header": self = .header
         case "oauth": self = .oauth
+        case "github": self = .github
         default: self = .unknown(raw)
         }
     }
@@ -240,6 +243,8 @@ struct OpsStatus: Equatable {
 /// shown disabled, so a newer agent can add kinds without breaking an older app.
 enum CatalogAuth: Equatable {
     case oauth, none, token
+    /// Reuses the GitHub login Bordo already has (device flow in the browser); a pasted token stays available as a fallback.
+    case github
     case unknown(String)
 
     init(_ raw: String) {
@@ -247,6 +252,7 @@ enum CatalogAuth: Equatable {
         case "oauth": self = .oauth
         case "none": self = .none
         case "token": self = .token
+        case "github": self = .github
         default: self = .unknown(raw)
         }
     }
