@@ -1,0 +1,54 @@
+# bordo-supervisor: restarts Bordo's own services on request, so a secret changed in Infisical can be
+# applied from the phone. OPT-IN (compose profile "supervisor"). The Docker socket is mounted at run
+# time, which is root-equivalent on the host: the service is tiny, token-gated, reachable only from the
+# agent's private network, and limited to listing and restarting four allow-listed services. It runs as
+# root because the socket is root-owned; the compose service drops every capability and the root file
+# system is read-only. See agent/internal/supervisor and docs/guides/secrets.md.
+# Varlock resolves this service's secrets from Infisical at start (see docs/guides/secrets.md). The
+# plugin is cached into the image here, at build time, so a running container never fetches from npm.
+# Both stages must use the same XDG_CONFIG_HOME (documented at varlock.dev/integrations/docker).
+FROM ghcr.io/dmno-dev/varlock:1.25.0@sha256:cdd89b96e33e251aa68c3fc815051e5a5f09690341adffe51c274a61f2f3491c AS varlock
+ENV XDG_CONFIG_HOME=/varlock-config
+RUN varlock install-plugin @varlock/infisical-plugin@2.1.3 && chmod -R a+rX /varlock-config
+
+FROM golang:1.26-alpine AS build
+WORKDIR /workspace
+
+COPY go.work go.work.sum ./
+
+COPY agent/go.mod agent/go.sum ./agent/
+COPY build/go.mod build/go.sum ./build/
+COPY cli/go.mod cli/go.sum ./cli/
+COPY control-plane/go.mod control-plane/go.sum ./control-plane/
+COPY fleet/go.mod fleet/go.sum ./fleet/
+COPY observe/go.mod observe/go.sum ./observe/
+COPY release/go.mod release/go.sum ./release/
+COPY scripts/go.mod scripts/go.sum ./scripts/
+
+RUN go work sync
+
+COPY agent/ agent/
+COPY build/ build/
+COPY cli/ cli/
+COPY control-plane/ control-plane/
+COPY fleet/ fleet/
+COPY observe/ observe/
+COPY release/ release/
+COPY scripts/ scripts/
+
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /bordo-supervisor ./agent/cmd/bordo-supervisor
+
+FROM alpine:3.20
+RUN apk add --no-cache ca-certificates wget
+COPY --from=build /bordo-supervisor /usr/local/bin/bordo-supervisor
+# Varlock runtime. libstdc++ is what the standalone binary needs on Alpine; tini is PID 1 because
+# varlock does not reap child processes.
+RUN apk add --no-cache libstdc++ tini
+COPY --from=varlock /usr/local/bin/varlock /usr/local/bin/varlock
+COPY --from=varlock /varlock-config /varlock-config
+ENV XDG_CONFIG_HOME=/varlock-config XDG_CACHE_HOME=/tmp/.cache
+COPY deploy/bordo/schemas/supervisor.env.schema /etc/bordo/service.env.schema
+COPY deploy/bordo/bordo-entrypoint.sh /usr/local/bin/bordo-entrypoint
+RUN chmod 0755 /usr/local/bin/bordo-entrypoint
+ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/bordo-entrypoint"]
+CMD ["bordo-supervisor"]

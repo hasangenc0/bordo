@@ -23,6 +23,7 @@ GOOD = {
     "ANTHROPIC_API_KEY": "sk-ant-api-test-key",
     "DEEPSEEK_API_KEY": "sk-deepseek-test",
     "CLOUDFLARE_TUNNEL_TOKEN": "t" * 48,
+    "BORDO_SUPERVISOR_TOKEN": "s" * 40,
 }
 # service -> expected child env: item name -> secret name
 EXPECT = {
@@ -32,11 +33,14 @@ EXPECT = {
         "BORDO_AGENT_TOKEN": "BORDO_AGENT_TOKEN",
         "ANTHROPIC_API_KEY": "ANTHROPIC_API_KEY",
         "DEEPSEEK_API_KEY": "DEEPSEEK_API_KEY",
+        "BORDO_SUPERVISOR_TOKEN": "BORDO_SUPERVISOR_TOKEN",
     },
     "console": {"BORDO_AGENT_TOKEN": "BORDO_AGENT_TOKEN", "BORDO_CONSOLE_PASSWORD": "BORDO_CONSOLE_PASSWORD"},
     "cloudflared": {"TUNNEL_TOKEN": "CLOUDFLARE_TUNNEL_TOKEN"},
+    "supervisor": {"BORDO_SUPERVISOR_TOKEN": "BORDO_SUPERVISOR_TOKEN"},
 }
-OPTIONAL = {"ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY"}
+# Optional for the service that lists them. (The supervisor itself requires its token.)
+OPTIONAL_BY_SERVICE = {"agent": {"ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "BORDO_SUPERVISOR_TOKEN"}}
 CALL = re.compile(r'infisical\(\s*"([A-Z_]+)"\s*,\s*"(/[a-z]+)"(?:\s*,\s*allowMissing=true)?\s*\)')
 
 failures = []
@@ -116,16 +120,24 @@ for svc, expect in EXPECT.items():
         bad = dict(GOOD)
         bad[secret] = ""
         code, _, _ = run(text, bad)
-        if item in OPTIONAL:
+        if item in OPTIONAL_BY_SERVICE.get(svc, set()):
             check(code == 0, f"{svc}: optional {item} may be absent")
         else:
             check(code != 0, f"{svc}: required {item} blank is rejected")
-        if item.endswith("TOKEN") and item not in OPTIONAL and item != "TUNNEL_TOKEN":
+        if item.endswith("TOKEN") and item not in OPTIONAL_BY_SERVICE.get(svc, set()) and item != "TUNNEL_TOKEN":
             short = dict(GOOD)
             short[secret] = "short-token"
             code, _, _ = run(text, short)
             check(code != 0, f"{svc}: {item} shorter than 32 is rejected")
 
+    if svc == "supervisor":
+        check("docker" not in text.lower().replace("docker socket", "").replace("docker compose", ""), "supervisor: the schema asks for nothing about Docker")
+        check(text.count("infisical(") == 1, "supervisor: it fetches exactly one secret")
+    if svc == "agent":
+        short = dict(GOOD)
+        short["BORDO_SUPERVISOR_TOKEN"] = "too-short"
+        code, _, _ = run(text, short)
+        check(code != 0, "agent: a supervisor token shorter than 32 characters is rejected even though it is optional")
     if svc == "console":
         short = dict(GOOD)
         short["BORDO_CONSOLE_PASSWORD"] = "elevenchars"

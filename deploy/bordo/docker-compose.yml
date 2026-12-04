@@ -74,9 +74,12 @@ services:
       - BORDO_ANTHROPIC_MODEL=${BORDO_ANTHROPIC_MODEL:-}
       - BORDO_SUBAGENT_MODEL=${BORDO_SUBAGENT_MODEL:-}
       - BORDO_LLM_EFFORT=${BORDO_LLM_EFFORT:-}
+      # Where the opt-in supervisor listens (see bordo-supervisor below); unreachable when the profile is off.
+      - BORDO_SUPERVISOR_URL=http://bordo-supervisor:7404
     networks:
       - default
       - sandbox
+      - supervisor
     mem_limit: 512m
     memswap_limit: 512m
     secrets:
@@ -136,6 +139,59 @@ services:
     memswap_limit: 1g
     cpus: 1.5
     pids_limit: 512
+    restart: unless-stopped
+    logging: *default-logging
+
+  # ───────────────────────────────────────────────────────────────────────────────────────────────
+  # bordo-supervisor: OPT-IN (`docker compose --profile supervisor up -d`). Lets the phone app restart
+  # Bordo's services so a secret changed in Infisical takes effect without SSH.
+  #
+  # !! It mounts the Docker socket. Access to that socket is root-equivalent on this host (":ro" on the
+  # !! mount does NOT limit what the API allows). It is kept small on purpose: it speaks only the Docker
+  # !! API, can only list and restart bordod, bordo-agent, bordo-console and cloudflared, needs a token
+  # !! from Infisical, is not published, and is reachable only from bordo-agent on the private
+  # !! "supervisor" network. If you do not want that trade-off, leave the profile off and restart
+  # !! services yourself after changing secrets.
+  # ───────────────────────────────────────────────────────────────────────────────────────────────
+  bordo-supervisor:
+    image: ${SUPERVISOR_IMAGE:-ghcr.io/hasangenc0/bordo-supervisor:latest}
+    build:
+      context: ../..
+      dockerfile: deploy/bordo/Dockerfile.supervisor
+    profiles: ["supervisor"]
+    environment:
+      # BORDO_SUPERVISOR_TOKEN comes from Infisical (/shared) at start.
+      - INFISICAL_SITE_URL=${INFISICAL_SITE_URL:-https://app.infisical.com}
+      - INFISICAL_PROJECT_ID=${INFISICAL_PROJECT_ID:?run 'bordo secrets init' to set up secrets}
+      - INFISICAL_ENVIRONMENT=${INFISICAL_ENVIRONMENT:-prod}
+      - INFISICAL_CLIENT_ID=${INFISICAL_CLIENT_ID:?run 'bordo secrets init' to set up secrets}
+      - BORDO_SUPERVISOR_PORT=7404
+    secrets:
+      - infisical_client_secret
+    volumes:
+      - ./schemas/supervisor.env.schema:/etc/bordo/service.env.schema:ro
+      # Set DOCKER_SOCKET in bordo.conf for a non-default socket (rootless Docker, Colima, ...).
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    # Shared only with bordo-agent. Not on the default network, and not published: no other container
+    # can reach it. (Not "internal": it needs to reach Infisical to start.)
+    networks:
+      - supervisor
+    # varlock writes its schema and cache here; everything else is read-only.
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    memswap_limit: 64m
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:7404/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
     restart: unless-stopped
     logging: *default-logging
 
@@ -235,6 +291,7 @@ secrets:
 
 networks:
   sandbox: {}
+  supervisor: {}
 
 volumes:
   bordod-data:

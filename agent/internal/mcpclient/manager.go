@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -53,11 +54,30 @@ type Manager struct {
 type ServerStatus struct {
 	Name      string   `json:"name"`
 	Transport string   `json:"transport"`
-	State     string   `json:"state"` // connected, connecting, restarting, failed, disabled
+	State     string   `json:"state"` // connected, connecting, restarting, failed, disabled, needs_auth
 	Error     string   `json:"error,omitempty"`
 	Tools     int      `json:"tools"`
 	Stderr    []string `json:"stderr,omitempty"`
+	// URL is the server's address without userinfo or query (HTTP servers only).
+	URL string `json:"url,omitempty"`
+	// Source is "file" (mcp.json) or "app" (added through AddServer).
+	Source string `json:"source"`
+	// Auth is "oauth", "header" or "none".
+	Auth        string `json:"auth"`
+	AutoApprove bool   `json:"auto_approve"`
+	// ResourceMetadata and Scope come from the last 401 challenge (needs_auth only).
+	ResourceMetadata string `json:"resource_metadata,omitempty"`
+	Scope            string `json:"scope,omitempty"`
 }
+
+var (
+	// ErrServerExists means a server of that name is already configured and cannot be replaced.
+	ErrServerExists = errors.New("an MCP server with that name already exists")
+	// ErrNoServer means there is no server of that name.
+	ErrNoServer = errors.New("no such MCP server")
+	// ErrNotAppServer means the operation only applies to servers added through AddServer.
+	ErrNotAppServer = errors.New("that MCP server is configured in mcp.json and cannot be changed here")
+)
 
 // NewManager returns a Manager with no servers; call LoadFile and Start.
 func NewManager(logger *slog.Logger) *Manager {
@@ -79,21 +99,28 @@ func (m *Manager) LoadFile(path string) error {
 	return nil
 }
 
-// Start connects every enabled server concurrently. A server that fails is recorded in Status;
-// it never fails the others.
+// Start connects every server of the config file concurrently. A server that fails is recorded in
+// Status; it never fails the others. Servers added with AddServer keep running: Start only replaces
+// the file-sourced ones (an app server whose name a file server now claims is dropped).
 func (m *Manager) Start(ctx context.Context) {
 	m.mu.Lock()
 	old := m.servers
 	m.servers = map[string]*server{}
-	for name, sc := range m.cfg.Servers {
-		m.servers[name] = newServer(m, name, sc)
+	var drop, servers []*server
+	for name, s := range old {
+		if _, clash := m.cfg.Servers[name]; s.source == SourceApp && !clash {
+			m.servers[name] = s
+			continue
+		}
+		drop = append(drop, s)
 	}
-	servers := make([]*server, 0, len(m.servers))
-	for _, s := range m.servers {
+	for name, sc := range m.cfg.Servers {
+		s := newServer(m, name, sc)
+		m.servers[name] = s
 		servers = append(servers, s)
 	}
 	m.mu.Unlock()
-	for _, s := range old {
+	for _, s := range drop {
 		s.close()
 	}
 
@@ -109,11 +136,88 @@ func (m *Manager) Start(ctx context.Context) {
 			defer cancel()
 			if err := s.connect(cctx); err != nil {
 				s.setFailed(err)
-				m.logger.Warn("mcp server failed to connect", "server", s.name, "error", err)
+				m.logger.Warn("mcp server failed to connect", "server", s.name, "error", s.redact(err.Error()))
 			}
 		}(s)
 	}
 	wg.Wait()
+}
+
+// AddServer configures and connects one server at runtime, leaving every other server alone. A
+// connection failure is not an error here: it is recorded in the server's state (a 401 becomes
+// needs_auth). An existing app server of the same name is replaced; a server from the config file is
+// never overridden.
+func (m *Manager) AddServer(ctx context.Context, name string, cfg ServerConfig) error {
+	if err := cfg.validate(name); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	if _, inFile := m.cfg.Servers[name]; inFile {
+		m.mu.Unlock()
+		return ErrServerExists
+	}
+	prev := m.servers[name]
+	if prev != nil && prev.source != SourceApp {
+		m.mu.Unlock()
+		return ErrServerExists
+	}
+	s := newServer(m, name, cfg)
+	s.source = SourceApp
+	m.servers[name] = s
+	m.mu.Unlock()
+	if prev != nil {
+		prev.close()
+	}
+	if cfg.Disabled {
+		return nil
+	}
+	cctx, cancel := context.WithTimeout(ctx, connectTimeout)
+	defer cancel()
+	if err := s.connect(cctx); err != nil {
+		s.setFailed(err)
+		m.logger.Warn("mcp server failed to connect", "server", name, "error", s.redact(err.Error()))
+	}
+	return nil
+}
+
+// RemoveServer disconnects and forgets a server added with AddServer.
+func (m *Manager) RemoveServer(name string) error {
+	m.mu.Lock()
+	s := m.servers[name]
+	if s == nil {
+		m.mu.Unlock()
+		return ErrNoServer
+	}
+	if s.source != SourceApp {
+		m.mu.Unlock()
+		return ErrNotAppServer
+	}
+	delete(m.servers, name)
+	m.mu.Unlock()
+	s.close()
+	return nil
+}
+
+// ReconnectServer drops and re-establishes one server's connection (after a sign-in, for example).
+// The outcome is in Status; the error is only for an unknown name.
+func (m *Manager) ReconnectServer(ctx context.Context, name string) error {
+	s := m.server(name)
+	if s == nil {
+		return ErrNoServer
+	}
+	cctx, cancel := context.WithTimeout(ctx, connectTimeout)
+	defer cancel()
+	s.reconnect(cctx)
+	return nil
+}
+
+// ServerStatus returns one server's status.
+func (m *Manager) ServerStatus(name string) (ServerStatus, bool) {
+	s := m.server(name)
+	if s == nil {
+		return ServerStatus{}, false
+	}
+	return s.status(), true
 }
 
 // Reload re-reads the config file and reconnects everything.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"sync"
 	"time"
 )
@@ -22,6 +23,13 @@ const (
 	stateRestarting = "restarting"
 	stateFailed     = "failed"
 	stateDisabled   = "disabled"
+	// stateNeedsAuth means the server answered 401 and no token (or no renewable one) is available:
+	// the user has to sign in. It is not a failure of the server.
+	stateNeedsAuth = "needs_auth"
+
+	// SourceFile marks servers from mcp.json, SourceApp servers added at runtime through AddServer.
+	SourceFile = "file"
+	SourceApp  = "app"
 )
 
 // server is one configured MCP server and its live connection.
@@ -29,6 +37,7 @@ type server struct {
 	m      *Manager
 	name   string
 	cfg    ServerConfig
+	source string
 	stderr *ring
 
 	mu      sync.Mutex
@@ -37,10 +46,12 @@ type server struct {
 	err     string
 	tools   []toolDef
 	closing bool
+	// challenge is the last 401 challenge, kept for sign-in discovery.
+	challenge *AuthRequiredError
 }
 
 func newServer(m *Manager, name string, cfg ServerConfig) *server {
-	s := &server{m: m, name: name, cfg: cfg, stderr: &ring{}, state: stateConnecting}
+	s := &server{m: m, name: name, cfg: cfg, source: SourceFile, stderr: &ring{}, state: stateConnecting}
 	if cfg.Disabled {
 		s.state = stateDisabled
 	}
@@ -50,16 +61,41 @@ func newServer(m *Manager, name string, cfg ServerConfig) *server {
 func (s *server) status() ServerStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return ServerStatus{
+	st := ServerStatus{
 		Name: s.name, Transport: s.cfg.transport(), State: s.state, Error: s.err,
 		Tools: len(s.tools), Stderr: s.stderr.last(),
+		URL: redactURL(s.cfg.URL), Source: s.source, Auth: s.cfg.authKind(),
+		AutoApprove: s.cfg.AutoApprove,
 	}
+	if s.challenge != nil {
+		st.ResourceMetadata, st.Scope = s.challenge.ResourceMetadata, s.challenge.Scope
+	}
+	return st
 }
 
+// redactURL drops what a URL may carry as a credential: userinfo, query and fragment.
+func redactURL(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(expandVars(raw))
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host + u.EscapedPath()
+}
+
+// setFailed records why a connection failed. A 401 is not a failure of the server: the state is
+// needs_auth and the challenge is kept so the app can start the sign-in.
 func (s *server) setFailed(err error) {
+	var ar *AuthRequiredError
 	s.mu.Lock()
-	s.state, s.err = stateFailed, err.Error()
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	if errors.As(err, &ar) {
+		s.state, s.err, s.challenge = stateNeedsAuth, ar.Error(), ar
+		return
+	}
+	s.state, s.err = stateFailed, s.redact(err.Error())
 }
 
 func (s *server) toolDefs() []toolDef {
@@ -138,7 +174,7 @@ func (s *server) connect(ctx context.Context) error {
 		c.close()
 		return errClosed
 	}
-	s.cl, s.tools, s.state, s.err = c, defs, stateConnected, ""
+	s.cl, s.tools, s.state, s.err, s.challenge = c, defs, stateConnected, "", nil
 	s.mu.Unlock()
 	if cfg.transport() == "stdio" {
 		go s.watch(c)
@@ -231,6 +267,25 @@ func (s *server) watch(c *client) {
 	s.mu.Unlock()
 }
 
+// reconnect drops the current connection and connects again, recording a failure in the state. A
+// server that was closed for good (removed) stays closed.
+func (s *server) reconnect(ctx context.Context) {
+	s.mu.Lock()
+	if s.closing || s.cfg.Disabled {
+		s.mu.Unlock()
+		return
+	}
+	c := s.cl
+	s.cl, s.state, s.err, s.tools = nil, stateConnecting, "", nil
+	s.mu.Unlock()
+	if c != nil {
+		c.close()
+	}
+	if err := s.connect(ctx); err != nil {
+		s.setFailed(err)
+	}
+}
+
 func (s *server) close() {
 	s.mu.Lock()
 	s.closing = true
@@ -273,6 +328,18 @@ func (s *server) callTool(ctx context.Context, tool string, args map[string]any)
 				return nil, rerr
 			}
 			continue
+		}
+		var ar *AuthRequiredError
+		if errors.As(err, &ar) {
+			// The sign-in was lost (revoked, or the refresh failed): stop offering the tools.
+			s.mu.Lock()
+			if s.cl == c {
+				s.cl, s.tools = nil, nil
+			}
+			s.mu.Unlock()
+			c.close()
+			s.setFailed(err)
+			return nil, fmt.Errorf("mcp server %q needs sign-in again", s.name)
 		}
 		if err != nil {
 			return nil, err

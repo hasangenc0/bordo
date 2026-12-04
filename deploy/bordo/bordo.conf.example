@@ -25,6 +25,7 @@
 # CONSOLE_IMAGE=ghcr.io/hasangenc0/bordo-console:latest
 # SANDBOX_IMAGE=ghcr.io/hasangenc0/bordo-sandbox:latest
 # CLOUDFLARED_IMAGE=ghcr.io/hasangenc0/bordo-cloudflared:latest
+# SUPERVISOR_IMAGE=ghcr.io/hasangenc0/bordo-supervisor:latest   # only with --profile supervisor
 
 # ── Agent ────────────────────────────────────────────────────────────────────
 # Model choice only; the API keys are secrets and live in Infisical (/agent).
@@ -35,3 +36,8 @@
 
 # ── Other ────────────────────────────────────────────────────────────────────
 # BORDO_GITHUB_CLIENT_ID=         # OAuth App client id for "Connect GitHub" (public, not secret)
+
+# ── Supervisor (optional; restart services from the app) ─────────────────────
+# Start it with: docker compose --profile supervisor up -d. It mounts the Docker socket, which is
+# root-equivalent on the host: read the warning in docker-compose.yml first.
+# DOCKER_SOCKET=/var/run/docker.sock   # change for rootless Docker, Colima, ...

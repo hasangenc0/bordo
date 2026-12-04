@@ -64,6 +64,7 @@ func newHTTPClient(trusted bool) *http.Client {
 type httpTransport struct {
 	url     string
 	headers map[string]string
+	auth    TokenSource
 	hc      *http.Client
 	handler func([]byte)
 
@@ -73,7 +74,7 @@ type httpTransport struct {
 }
 
 func newHTTPTransport(cfg ServerConfig, handler func([]byte)) *httpTransport {
-	return &httpTransport{url: cfg.URL, headers: cfg.Headers, hc: newHTTPClient(cfg.Trusted), handler: handler}
+	return &httpTransport{url: cfg.URL, headers: cfg.Headers, auth: cfg.Auth, hc: newHTTPClient(cfg.Trusted), handler: handler}
 }
 
 func (t *httpTransport) inlineResponse() bool { return true }
@@ -84,13 +85,28 @@ func (t *httpTransport) setProtocol(v string) {
 	t.mu.Unlock()
 }
 
-func (t *httpTransport) request(ctx context.Context, method string, body []byte) (*http.Request, error) {
+// request builds one HTTP request and returns the bearer token it carries ("" when none), so a 401
+// can tell the token source which token was rejected.
+func (t *httpTransport) request(ctx context.Context, method string, body []byte) (*http.Request, string, error) {
 	req, err := http.NewRequestWithContext(ctx, method, t.url, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	for k, v := range t.headers {
 		req.Header.Set(k, v)
+	}
+	var token string
+	if t.auth != nil {
+		tok, err := t.auth.Token(ctx)
+		switch {
+		case err == nil && tok != "":
+			token = tok
+			req.Header.Set("Authorization", "Bearer "+tok)
+		case err != nil && !errors.Is(err, ErrNeedsAuth):
+			return nil, "", err
+		}
+		// With no token the request goes out unauthenticated, so the server's 401 challenge tells us
+		// where to sign in.
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -104,19 +120,38 @@ func (t *httpTransport) request(ctx context.Context, method string, body []byte)
 		req.Header.Set("MCP-Protocol-Version", t.proto)
 	}
 	t.mu.Unlock()
-	return req, nil
+	return req, token, nil
 }
 
 func (t *httpTransport) send(ctx context.Context, msg []byte) error {
-	req, err := t.request(ctx, http.MethodPost, msg)
-	if err != nil {
+	for attempt := 0; ; attempt++ {
+		req, token, err := t.request(ctx, http.MethodPost, msg)
+		if err != nil {
+			return err
+		}
+		resp, err := t.hc.Do(req)
+		if err != nil {
+			return err
+		}
+		if resp.StatusCode == http.StatusUnauthorized {
+			challenge := challengeFrom(resp.Header)
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+			resp.Body.Close()
+			if t.auth != nil && token != "" && attempt == 0 {
+				// The token may have expired between the check and the call: renew it once.
+				t.auth.Invalidate(token)
+				continue
+			}
+			return challenge
+		}
+		err = t.handle(resp)
+		resp.Body.Close()
 		return err
 	}
-	resp, err := t.hc.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
+}
+
+// handle processes a non-401 response.
+func (t *httpTransport) handle(resp *http.Response) error {
 	if sid := resp.Header.Get("Mcp-Session-Id"); sid != "" {
 		t.mu.Lock()
 		t.session = sid
@@ -182,7 +217,7 @@ func (t *httpTransport) close() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if req, err := t.request(ctx, http.MethodDelete, nil); err == nil {
+	if req, _, err := t.request(ctx, http.MethodDelete, nil); err == nil {
 		if resp, err := t.hc.Do(req); err == nil {
 			resp.Body.Close()
 		}

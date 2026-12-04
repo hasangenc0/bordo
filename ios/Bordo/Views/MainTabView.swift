@@ -24,7 +24,7 @@ struct MainTabView: View {
                 .tabItem { Label("Regions", systemImage: "globe") }.tag(Router.Tab.regions)
             ObserveView(client: client)
                 .tabItem { Label("Observe", systemImage: "chart.xyaxis.line") }.tag(Router.Tab.observe)
-            SettingsView()
+            SettingsView(client: client)
                 .tabItem { Label("Server", systemImage: "gearshape") }.tag(Router.Tab.settings)
         }
         .environmentObject(router)
@@ -32,11 +32,21 @@ struct MainTabView: View {
 }
 
 struct SettingsView: View {
+    let client: AgentClient
     @EnvironmentObject var connection: ConnectionManager
 
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    NavigationLink {
+                        ConnectView(api: client, afterAgentRestart: { await connection.resumeIfNeeded() })
+                    } label: {
+                        Label("Connect services", systemImage: "link.badge.plus")
+                    }
+                } footer: {
+                    Text("GitHub, MCP servers such as Google Workspace, secrets and restarts, without opening a terminal.")
+                }
                 if let p = connection.profile {
                     Section("Connected") {
                         LabeledContent("Server", value: p.displayName)

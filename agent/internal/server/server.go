@@ -57,6 +57,10 @@ type Server struct {
 	mcp       *mcpclient.Manager
 	subagents *harness.SubAgents
 
+	// Managed from the phone app (ADR-0009): MCP servers and their sign-in, and service operations.
+	integ *integrations
+	ops   *ops
+
 	// Lazy LLM-config refresh: the agent may start before 'bordo setup'
 	// stores the key, and the key can change later. These let handleChat
 	// re-fetch runtime-config from the control plane on demand (throttled).
@@ -132,6 +136,12 @@ func Run(ctx context.Context, cfg Config) error {
 	if err := s.mcp.LoadFile(filepath.Join(s.home, "mcp.json")); err != nil {
 		s.logger.Error("reading mcp.json", "error", err)
 	}
+	if integ, err := newIntegrations(s); err != nil {
+		s.logger.Error("integrations unavailable", "error", err)
+	} else {
+		s.integ = integ
+	}
+	s.ops = newOps(s)
 	go s.mcp.Start(ctx)
 	defer s.mcp.Close()
 
@@ -168,6 +178,10 @@ func Run(ctx context.Context, cfg Config) error {
 	s.router.Post("/mcp", s.handleMCP)
 	s.router.Post("/mcp/call", s.handleMCPCall)
 	s.router.Get("/mcp/tools", s.handleListTools)
+	if s.integ != nil {
+		s.integ.routes(s.router)
+	}
+	s.ops.routes(s.router)
 	s.router.Get("/mcp/servers", s.handleMCPServers)
 	s.router.Post("/mcp/servers/reload", s.handleMCPReload)
 	s.router.Post("/mcp/tools/{name}", s.handleCallTool)

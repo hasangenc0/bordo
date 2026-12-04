@@ -208,6 +208,11 @@ func TestInitWithoutRuntimeIdentity(t *testing.T) {
 	if b, _ := os.ReadFile(clientSecretPath(dir)); string(b) != seedSecret {
 		t.Errorf("stored secret %q", b)
 	}
+	// The optional supervisor token is generated too, in /shared, as a full-size random token.
+	sup, ok := f.get("/shared", "BORDO_SUPERVISOR_TOKEN")
+	if !ok || len(sup) != 64 {
+		t.Fatalf("supervisor token %q %v", sup, ok)
+	}
 	// Output: the warning, the console password once, no tokens.
 	o := out.String()
 	if !strings.Contains(o, "no runtime identity") || !strings.Contains(o, "Password: "+pw) {
@@ -215,7 +220,7 @@ func TestInitWithoutRuntimeIdentity(t *testing.T) {
 	}
 	it, _ := f.get("/shared", "BORDO_INTERNAL_TOKEN")
 	at, _ := f.get("/shared", "BORDO_AGENT_TOKEN")
-	for _, secret := range []string{it, at, seedSecret} {
+	for _, secret := range []string{it, at, sup, seedSecret} {
 		if strings.Contains(o, secret) {
 			t.Errorf("output leaks a secret value: %q", secret)
 		}
@@ -246,6 +251,9 @@ func TestInitWithoutRuntimeIdentity(t *testing.T) {
 	}
 	if v, _ := f.get("/console", "BORDO_CONSOLE_PASSWORD"); v != pw {
 		t.Error("--rotate changed the console password")
+	}
+	if v, _ := f.get("/shared", "BORDO_SUPERVISOR_TOKEN"); v != sup {
+		t.Error("--rotate must leave the supervisor token alone (it is not a required secret)")
 	}
 	opts.Rotate, opts.RotateConsole = false, true
 	if err := runSecretsInit(context.Background(), opts, strings.NewReader(""), io.Discard); err != nil {
@@ -451,6 +459,17 @@ func TestStatusReportsMissingAndNeverValues(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "ok       BORDO_INTERNAL_TOKEN") || !strings.Contains(out.String(), "not set  ANTHROPIC_API_KEY") {
 		t.Errorf("%s", out.String())
+	}
+	// The supervisor token is optional: listed, and its absence never fails status.
+	if !strings.Contains(out.String(), "BORDO_SUPERVISOR_TOKEN") {
+		t.Errorf("status does not list the supervisor token:\n%s", out.String())
+	}
+	f.mu.Lock()
+	delete(f.secrets, "/shared|BORDO_SUPERVISOR_TOKEN")
+	f.mu.Unlock()
+	var out2 bytes.Buffer
+	if err := runSecretsStatus(context.Background(), dir, strings.NewReader(""), &out2); err != nil || !strings.Contains(out2.String(), "not set  BORDO_SUPERVISOR_TOKEN") {
+		t.Errorf("a missing optional secret must not fail status: %v\n%s", err, out2.String())
 	}
 	tok, _ := f.get("/shared", "BORDO_INTERNAL_TOKEN")
 	if strings.Contains(out.String(), tok) {

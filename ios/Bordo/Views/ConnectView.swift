@@ -1,0 +1,326 @@
+import SwiftUI
+
+/// Connect GitHub, add MCP servers (with OAuth sign-in) and manage secrets and services, all from
+/// the phone. Pushed from the Server tab; it does not create its own navigation stack.
+struct ConnectView: View {
+    let api: any ConnectAPI
+    var afterAgentRestart: () async -> Void = {}
+
+    var body: some View {
+        List {
+            GitHubSection(api: api)
+            MCPSection(api: api)
+            ServicesSection(api: api, afterAgentRestart: afterAgentRestart)
+        }
+        .navigationTitle("Connect")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: GitHub
+
+private struct GitHubSection: View {
+    @StateObject private var model: GitHubConnectModel
+
+    init(api: any ConnectAPI) { _model = StateObject(wrappedValue: GitHubConnectModel(api: api)) }
+
+    var body: some View {
+        Section {
+            switch model.phase {
+            case .loading:
+                HStack { ProgressView(); Text("Checking GitHub…").foregroundStyle(.secondary) }
+            case .connected(let login, let warning):
+                Label(login.map { "Connected as \($0)" } ?? "GitHub connected", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                if let warning { Text(warning).font(.footnote).foregroundStyle(.orange) }
+                Button("Connect a different account") { Task { await model.begin() } }.disabled(!model.deviceReady)
+            case .starting:
+                HStack { ProgressView(); Text("Asking GitHub for a code…").foregroundStyle(.secondary) }
+            case .waiting(let start):
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Open GitHub and enter this code:").font(.footnote).foregroundStyle(.secondary)
+                    HStack {
+                        Text(start.userCode).font(.system(.title, design: .monospaced).weight(.semibold)).textSelection(.enabled)
+                        Spacer()
+                        CopyButton(text: start.userCode)
+                    }
+                    if let url = start.verificationURL {
+                        Link(destination: url) { Label("Open \(url.host ?? "github.com")\(url.path)", systemImage: "arrow.up.right.square") }
+                    } else {
+                        Text(start.verificationURI).font(.footnote).textSelection(.enabled)
+                    }
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Waiting for you to authorize. This updates by itself.").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Button("Cancel", role: .cancel) { model.cancel() }.font(.footnote)
+                }
+                .padding(.vertical, 4)
+            case .idle:
+                if model.deviceReady {
+                    Button { Task { await model.begin() } } label: { Label("Connect with GitHub", systemImage: "link") }
+                        .disabled(model.busy)
+                } else {
+                    Text("One-tap login needs a GitHub OAuth App with Device Flow enabled; its client id goes in BORDO_GITHUB_CLIENT_ID in the server's bordo.conf. Until then, paste a token.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+
+            if let e = model.error { ErrorBanner(message: e).listRowInsets(.init()) }
+
+            if case .waiting = model.phase {} else if case .starting = model.phase {} else {
+                DisclosureGroup("Use a personal access token", isExpanded: $model.showToken) {
+                    SecureField("ghp_…", text: $model.token)
+                        .textContentType(.password)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Text("Classic token with repo, workflow and write:packages. It is sent once and not kept on this phone.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button("Save token") { Task { await model.saveToken() } }
+                        .disabled(model.token.trimmingCharacters(in: .whitespaces).isEmpty || model.busy)
+                }
+            }
+        } header: {
+            Text("GitHub")
+        } footer: {
+            Text("Lets the agent build in GitHub Actions and open pull requests.")
+        }
+        .task { await model.load() }
+        // Restarts when a new code appears; cancelled when the screen goes away.
+        .task(id: waitingCode) { await model.runPolling() }
+    }
+
+    private var waitingCode: String {
+        if case .waiting(let s) = model.phase { return s.userCode }
+        return ""
+    }
+}
+
+// MARK: MCP servers
+
+private struct MCPSection: View {
+    @StateObject private var model: MCPListModel
+    @State private var adding = false
+    @State private var oauth = OAuthWebSession()
+
+    init(api: any ConnectAPI) {
+        let session = OAuthWebSession()
+        _oauth = State(initialValue: session)
+        _model = StateObject(wrappedValue: MCPListModel(api: api) { url, scheme in
+            try await session.authenticate(url: url, callbackScheme: scheme)
+        })
+    }
+
+    var body: some View {
+        Section {
+            if let e = model.error { ErrorBanner(message: e).listRowInsets(.init()) }
+            if let n = model.notice { Label(n, systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.green) }
+            if model.loaded && model.servers.isEmpty {
+                Text("No MCP servers yet. Add one to give the agent more tools: GitHub, Google Workspace, Slack, your own.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            ForEach(model.servers) { s in
+                MCPRow(server: s, busy: model.working.contains(s.name),
+                       signIn: { Task { await model.signIn(s) } },
+                       reconnect: { Task { await model.reconnect(s) } })
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        if s.canDelete { Button("Remove", role: .destructive) { Task { await model.delete(s) } } }
+                    }
+            }
+            Button { adding = true } label: { Label("Add MCP server", systemImage: "plus.circle") }
+        } header: {
+            Text("MCP servers")
+        } footer: {
+            Text("Tools that change something outside Bordo ask for your approval each time, unless you turn on auto-approve for a server you trust.")
+        }
+        .task { await model.load() }
+        .sheet(isPresented: $adding) { AddMCPServerSheet(model: model) }
+    }
+}
+
+private struct MCPRow: View {
+    let server: MCPServer
+    let busy: Bool
+    let signIn: () -> Void
+    let reconnect: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(server.name).font(.headline)
+                Spacer()
+                if busy { ProgressView().controlSize(.small) } else { badge }
+            }
+            Text(server.url).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            if server.state == .connected {
+                Text("\(server.tools) tool\(server.tools == 1 ? "" : "s")" + (server.autoApprove ? " · auto-approve on" : ""))
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+            if server.needsSignIn {
+                Button("Sign in", action: signIn).buttonStyle(.borderedProminent).controlSize(.small)
+            }
+            if !server.error.isEmpty && server.state != .connected {
+                Text(server.error).font(.caption).foregroundStyle(.red)
+            }
+        }
+        .contextMenu {
+            Button("Reconnect", systemImage: "arrow.clockwise", action: reconnect)
+            if server.auth == .oauth { Button("Sign in again", systemImage: "person.badge.key", action: signIn) }
+        }
+    }
+
+    @ViewBuilder private var badge: some View {
+        let c: Color = {
+            switch server.state {
+            case .connected: return .green
+            case .connecting, .restarting, .needsAuth: return .orange
+            case .failed: return .red
+            case .disabled, .unknown: return .gray
+            }
+        }()
+        HStack(spacing: 5) {
+            Circle().fill(c).frame(width: 6, height: 6)
+            Text(server.state.label).font(.caption2.weight(.medium)).foregroundStyle(c)
+        }
+        .padding(.horizontal, 9).padding(.vertical, 4)
+        .background(c.opacity(0.12), in: Capsule())
+    }
+}
+
+private struct AddMCPServerSheet: View {
+    @ObservedObject var model: MCPListModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var showProblems = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Name (for example github)", text: $model.draft.name)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("https://…", text: $model.draft.url)
+                        .keyboardType(.URL).textContentType(.URL)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                } footer: { Text("The server's MCP address. Many hosted servers (GitHub, Google Workspace) sign in with your account: add them without a token, then tap Sign in.") }
+
+                Section("Access token (optional)") {
+                    SecureField("Bearer token", text: $model.draft.bearerToken)
+                        .textContentType(.password).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Text("Sent to the server, stored encrypted there, and never shown again.").font(.caption).foregroundStyle(.secondary)
+                }
+
+                DisclosureGroup("Advanced") {
+                    TextField("Custom header name", text: $model.draft.headerName)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    SecureField("Custom header value", text: $model.draft.headerValue)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("OAuth client id", text: $model.draft.clientID)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    SecureField("OAuth client secret", text: $model.draft.clientSecret)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Text("Only needed when the server does not register apps by itself (Google, for example, wants a client id from your Cloud Console).")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
+                Section {
+                    Toggle("Auto-approve this server's tools", isOn: $model.draft.autoApprove)
+                } footer: { Text("Leave this off unless you trust the server completely. When on, the agent can use its write tools without asking you.") }
+
+                if showProblems && !model.draft.isValid {
+                    Section { ForEach(model.draft.problems, id: \.self) { Text($0).font(.footnote).foregroundStyle(.red) } }
+                }
+                if let e = model.error { Section { ErrorBanner(message: e).listRowInsets(.init()) } }
+            }
+            .navigationTitle("Add MCP server")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.draft = MCPDraft(); dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add") {
+                        guard model.draft.isValid else { showProblems = true; return }
+                        Task { if await model.add() { dismiss() } }
+                    }
+                    .disabled(model.adding)
+                }
+            }
+        }
+    }
+}
+
+// MARK: Secrets and services
+
+private struct ServicesSection: View {
+    @StateObject private var model: ServicesModel
+    @State private var confirm: String?
+
+    init(api: any ConnectAPI, afterAgentRestart: @escaping () async -> Void) {
+        _model = StateObject(wrappedValue: ServicesModel(api: api, afterAgentRestart: afterAgentRestart))
+    }
+
+    var body: some View {
+        Section {
+            if let e = model.error { ErrorBanner(message: e).listRowInsets(.init()) }
+            if let s = model.secrets { secretsRows(s) }
+            if let st = model.status { serviceRows(st) }
+            if let n = model.notice { Text(n).font(.footnote).foregroundStyle(.secondary) }
+        } header: {
+            Text("Secrets & services")
+        } footer: {
+            Text("Secrets live in Infisical and are read when a service starts. After you change one there, restart the service that uses it.")
+        }
+        .task { await model.load() }
+        .confirmationDialog(confirm.map { "Restart \($0)?" } ?? "", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
+            if let name = confirm {
+                Button("Restart \(name)", role: .destructive) { Task { await model.restart(name) } }
+            }
+        } message: {
+            if confirm == "bordo-agent" { Text("The agent restarts, so the chat disconnects for a few seconds and any running task is interrupted.") }
+            else if confirm == "bordod" { Text("The control plane is unavailable for a few seconds. Running apps are not affected.") }
+            else if confirm == "bordo-console" { Text("The web console is unavailable for a few seconds.") }
+            else { Text("The tunnel drops for a few seconds.") }
+        }
+    }
+
+    @ViewBuilder private func secretsRows(_ s: OpsSecrets) -> some View {
+        if !s.configured {
+            Label("The secret store is not configured on the server.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+        } else if let e = s.error {
+            Label(e, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
+        } else if s.missingRequired.isEmpty {
+            Label("All required secrets are present", systemImage: "checkmark.shield").foregroundStyle(.green)
+        } else {
+            Label("Missing: " + s.missingRequired.map(\.name).joined(separator: ", "), systemImage: "exclamationmark.triangle")
+                .font(.footnote).foregroundStyle(.red)
+        }
+        let optionalPresent = s.optional.filter(\.present).map(\.name)
+        if !optionalPresent.isEmpty {
+            Text("Also set: " + optionalPresent.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
+        }
+        if let url = s.infisicalURL {
+            Link(destination: url) { Label("Open Infisical to edit secrets", systemImage: "key") }
+        }
+    }
+
+    @ViewBuilder private func serviceRows(_ st: OpsStatus) -> some View {
+        ForEach(st.services) { svc in
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(svc.name)
+                    Text(svc.state.isEmpty ? "unknown" : svc.state).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if model.restarting.contains(svc.name) {
+                    ProgressView().controlSize(.small)
+                } else if st.canRestart(svc.name) {
+                    Button("Restart") { confirm = svc.name }.buttonStyle(.bordered).controlSize(.small)
+                }
+            }
+        }
+        if !st.supervisor {
+            VStack(alignment: .leading, spacing: 4) {
+                Label("Restart from the app is off", systemImage: "arrow.clockwise.circle").font(.footnote.weight(.medium))
+                Text("Enable the optional supervisor on the server (docker compose --profile supervisor up -d) to restart services from here. It holds Docker access, so it is off by default. See docs/guides/secrets.md.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}

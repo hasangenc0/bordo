@@ -34,6 +34,8 @@ type ServerConfig struct {
 
 	URL     string            `json:"url,omitempty"`
 	Headers map[string]string `json:"headers,omitempty"`
+	// Auth supplies a bearer token per request (OAuth). It is set in code, never read from the file.
+	Auth TokenSource `json:"-"`
 	// Trusted lets an HTTP server live on a private or loopback address. Without it those addresses
 	// are refused when dialled, so a config (or a redirect) cannot aim the agent at internal services.
 	Trusted bool `json:"trusted,omitempty"`
@@ -58,6 +60,18 @@ func (c ServerConfig) transport() string {
 		return "stdio"
 	}
 	return c.Type
+}
+
+// authKind says how the server is authenticated, for status displays: oauth (a token source),
+// header (static headers, typically a token) or none.
+func (c ServerConfig) authKind() string {
+	switch {
+	case c.Auth != nil:
+		return "oauth"
+	case len(c.Headers) > 0:
+		return "header"
+	}
+	return "none"
 }
 
 func (c ServerConfig) validate(name string) error {

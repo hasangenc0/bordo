@@ -23,6 +23,7 @@ var secretPaths = map[string]string{
 	"BORDO_INTERNAL_TOKEN":          "/shared",
 	"BORDO_AGENT_TOKEN":             "/shared",
 	"BORDO_CONSOLE_PASSWORD":        "/console",
+	"BORDO_SUPERVISOR_TOKEN":        "/shared",
 	"ANTHROPIC_API_KEY":             "/agent",
 	"DEEPSEEK_API_KEY":              "/agent",
 	"CLOUDFLARE_TUNNEL_TOKEN":       "/cloudflared",
@@ -35,6 +36,11 @@ var secretFolders = []string{"/shared", "/console", "/agent", "/cloudflared", "/
 
 // requiredSecrets must exist for the platform to start.
 var requiredSecrets = []string{"BORDO_INTERNAL_TOKEN", "BORDO_AGENT_TOKEN", "BORDO_CONSOLE_PASSWORD"}
+
+// generatedOptional are secrets 'secrets init' creates when missing although the platform runs
+// without them: the token the agent and the opt-in supervisor service share. They are never
+// rotated by --rotate (restarting the supervisor with a new token is a deliberate act).
+var generatedOptional = []string{"BORDO_SUPERVISOR_TOKEN"}
 
 // Names of the non-secret settings 'secrets init' keeps in bordo.conf.
 const (
@@ -462,6 +468,27 @@ func runSecretsInit(ctx context.Context, o initOpts, stdin io.Reader, out io.Wri
 		if name == "BORDO_CONSOLE_PASSWORD" {
 			createdConsole = v
 		}
+	}
+
+	// Optional generated secrets: created once, never overwritten or rotated here.
+	for _, name := range generatedOptional {
+		scope := infisical.Scope{ProjectID: project, Environment: env, Path: secretPaths[name]}
+		cur, found, err := client.Get(ctx, token, scope, name)
+		if err != nil {
+			return err
+		}
+		if found && cur != "" {
+			fmt.Fprintf(out, "  %-24s kept (already in %s)\n", name, scope.Path)
+			continue
+		}
+		v, err := randomToken()
+		if err != nil {
+			return err
+		}
+		if _, err := client.Set(ctx, token, scope, name, v); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "  %-24s created in %s (optional: used by the 'supervisor' Compose profile)\n", name, scope.Path)
 	}
 
 	// The runtime identity: verify it before anything is written, so a typo leaves no half state.
