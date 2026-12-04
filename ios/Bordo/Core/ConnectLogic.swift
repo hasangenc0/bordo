@@ -32,6 +32,11 @@ final class GitHubConnectModel: ObservableObject {
     struct PendingFlow: Equatable { let start: DeviceStart; let deadline: Date }
     static var pending: PendingFlow?
 
+    /// Called once each time GitHub becomes connected through this model: the browser flow finished, a token
+    /// was saved, or the app came back from github.com and found the flow already done. Not called for a
+    /// plain refresh of an already-connected login, so what it triggers happens once, not on every load.
+    var onConnected: (@MainActor () async -> Void)?
+
     private let api: any ConnectAPI
     private let sleep: Sleeper
     private let now: () -> Date
@@ -54,9 +59,12 @@ final class GitHubConnectModel: ObservableObject {
                 phase = .waiting(p.start)
                 return
             }
+            let hadFlow = Self.pending != nil
             Self.pending = nil
             if s.connected {
                 phase = .connected(login: s.login, warning: s.tokenValid == false ? "GitHub no longer accepts the saved token. Connect again." : nil)
+                // A flow was recorded and GitHub is connected now: it finished while the app was away.
+                if hadFlow { await onConnected?() }
             } else {
                 phase = .idle
             }
@@ -106,6 +114,7 @@ final class GitHubConnectModel: ObservableObject {
         case .connected:
             phase = .connected(login: st.login, warning: st.warning)
             await load()
+            await onConnected?()
             return true
         case .expired:
             phase = .idle; error = "The code expired. Start again."; return true
@@ -142,6 +151,7 @@ final class GitHubConnectModel: ObservableObject {
             phase = .connected(login: r.login, warning: r.warning)
             showToken = false
             await load()
+            await onConnected?()
         } catch {
             self.error = error.localizedDescription
         }

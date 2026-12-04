@@ -5,11 +5,23 @@ import SwiftUI
 struct ConnectView: View {
     let api: any ConnectAPI
     var afterAgentRestart: () async -> Void = {}
+    /// One list of MCP servers for the whole screen: the GitHub switch, the server list and the catalog all
+    /// read and change this one, so they cannot disagree about what is connected.
+    @StateObject private var mcp: MCPListModel
+
+    init(api: any ConnectAPI, afterAgentRestart: @escaping () async -> Void = {}) {
+        self.api = api
+        self.afterAgentRestart = afterAgentRestart
+        let session = OAuthWebSession()
+        _mcp = StateObject(wrappedValue: MCPListModel(api: api) { url, scheme in
+            try await session.authenticate(url: url, callbackScheme: scheme)
+        })
+    }
 
     var body: some View {
         List {
-            GitHubSection(api: api)
-            MCPSection(api: api)
+            GitHubSection(api: api, mcp: mcp)
+            MCPSection(api: api, model: mcp)
             ServicesSection(api: api, afterAgentRestart: afterAgentRestart)
         }
         .navigationTitle("Connect")
@@ -21,8 +33,16 @@ struct ConnectView: View {
 
 private struct GitHubSection: View {
     @StateObject private var model: GitHubConnectModel
+    @StateObject private var access: GitHubAgentAccessModel
 
-    init(api: any ConnectAPI) { _model = StateObject(wrappedValue: GitHubConnectModel(api: api)) }
+    init(api: any ConnectAPI, mcp: MCPListModel) {
+        let github = GitHubConnectModel(api: api)
+        let access = GitHubAgentAccessModel(api: api, mcp: mcp)
+        // Connecting GitHub also gives the chat agent access, once; the switch below undoes it.
+        github.onConnected = { [weak access] in await access?.autoEnableAfterConnect() }
+        _model = StateObject(wrappedValue: github)
+        _access = StateObject(wrappedValue: access)
+    }
 
     var body: some View {
         Section {
@@ -34,6 +54,7 @@ private struct GitHubSection: View {
                     .foregroundStyle(.green)
                 if let warning { Text(warning).font(.footnote).foregroundStyle(.orange) }
                 Button("Connect a different account") { Task { await model.begin() } }.disabled(!model.deviceReady)
+                AgentAccessRows(access: access)
             case .starting:
                 HStack { ProgressView(); Text("Asking GitHub for a code…").foregroundStyle(.secondary) }
             case .waiting(let start):
@@ -82,7 +103,13 @@ private struct GitHubSection: View {
         } header: {
             Text("GitHub")
         } footer: {
-            Text("Lets the agent build in GitHub Actions and open pull requests.")
+            Text("One sign-in for everything: Bordo builds in GitHub Actions and opens pull requests with it, and the chat agent can use it too.")
+        }
+        .confirmationDialog("Stop the chat agent using GitHub?", isPresented: $access.confirmRemove, titleVisibility: .visible) {
+            Button("Remove GitHub from the agent", role: .destructive) { Task { await access.confirmDisable() } }
+            Button("Keep it", role: .cancel) { access.cancelRemove() }
+        } message: {
+            Text("The agent forgets its GitHub server. Bordo's own GitHub connection, for builds and pull requests, is not affected.")
         }
         .task { await model.load() }
         // Restarts when a new code appears; cancelled when the screen goes away.
@@ -95,22 +122,64 @@ private struct GitHubSection: View {
     }
 }
 
+/// "Let the chat agent use GitHub": the switch, what it did, and the fixes for a server that is not using
+/// Bordo's login.
+private struct AgentAccessRows: View {
+    @ObservedObject var access: GitHubAgentAccessModel
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { access.isOn }, set: { on in Task { await access.toggle(to: on) } })) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Let the chat agent use GitHub")
+                Text("It reads your repositories, issues and pull requests. Anything that changes something asks for your approval.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .disabled(!access.canToggle)
+
+        if access.working {
+            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Working…").font(.footnote).foregroundStyle(.secondary) }
+        }
+        if access.loginMissing {
+            Text("The agent cannot find Bordo's GitHub login. Connect GitHub again, then turn this on.")
+                .font(.footnote).foregroundStyle(.orange)
+        }
+        if let n = access.notice { Label(n, systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.green) }
+        if let e = access.error { ErrorBanner(message: e).listRowInsets(.init()) }
+
+        if access.usesSeparateToken {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Uses a separate token").font(.footnote.weight(.medium))
+                Text("The agent's GitHub server has its own pasted token. Switch it to the sign-in above to keep one credential.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Use Bordo's GitHub login instead") { Task { await access.switchToBordoLogin() } }
+                    .font(.footnote.weight(.medium)).disabled(access.working)
+            }
+        }
+
+        if access.needsAttention {
+            VStack(alignment: .leading, spacing: 6) {
+                if let m = access.attentionMessage { Text(m).font(.caption).foregroundStyle(.red) }
+                DisclosureGroup("Use a personal access token instead", isExpanded: $access.showToken) {
+                    SecureField("ghp_…", text: $access.token)
+                        .textContentType(.password)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Text("Classic token with repo, read:org and gist. It is sent once and not kept on this phone.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button("Use this token") { Task { await access.replaceWithToken() } }
+                        .disabled(access.token.trimmingCharacters(in: .whitespaces).isEmpty || access.working)
+                }
+            }
+        }
+    }
+}
+
 // MARK: MCP servers
 
 private struct MCPSection: View {
     let api: any ConnectAPI
-    @StateObject private var model: MCPListModel
+    @ObservedObject var model: MCPListModel
     @State private var adding = false
-    @State private var oauth = OAuthWebSession()
-
-    init(api: any ConnectAPI) {
-        self.api = api
-        let session = OAuthWebSession()
-        _oauth = State(initialValue: session)
-        _model = StateObject(wrappedValue: MCPListModel(api: api) { url, scheme in
-            try await session.authenticate(url: url, callbackScheme: scheme)
-        })
-    }
 
     var body: some View {
         Section {

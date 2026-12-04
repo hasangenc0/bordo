@@ -512,7 +512,7 @@ final class ConnectSnapshotTests: XCTestCase {
         let api = FakeConnectAPI()
         api.githubStatusFn = { GitHubStatus(connected: true, deviceReady: true, login: "octocat") }
         api.serversFn = {
-            [MCPServer(json: ["name": "github", "url": "https://api.githubcopilot.com/mcp/", "source": "app", "state": "connected", "tools": 41, "auth": "oauth"]),
+            [MCPServer(json: ["name": "github", "url": "https://api.githubcopilot.com/mcp/", "source": "app", "state": "connected", "tools": 41, "auth": "github"]),
              MCPServer(json: ["name": "google", "url": "https://mcp.example.com/workspace", "source": "app", "state": "needs_auth", "auth": "oauth"]),
              MCPServer(json: ["name": "notes", "url": "http://localhost:9000/mcp", "source": "file", "state": "failed", "error": "connection refused"])]
         }
