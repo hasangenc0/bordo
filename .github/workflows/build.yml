@@ -34,6 +34,12 @@ jobs:
           - name: bordo-reconciler
             image: ghcr.io/hasangenc0/bordo-reconciler
             dockerfile: deploy/bordo/Dockerfile.reconciler
+          - name: bordo-cloudflared
+            image: ghcr.io/hasangenc0/bordo-cloudflared
+            dockerfile: deploy/bordo/Dockerfile.cloudflared
+          - name: bordo-supervisor
+            image: ghcr.io/hasangenc0/bordo-supervisor
+            dockerfile: deploy/bordo/Dockerfile.supervisor
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
