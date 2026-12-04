@@ -5,7 +5,7 @@ FROM ghcr.io/dmno-dev/varlock:1.25.0@sha256:cdd89b96e33e251aa68c3fc815051e5a5f09
 ENV XDG_CONFIG_HOME=/varlock-config
 RUN varlock install-plugin @varlock/infisical-plugin@2.1.3 && chmod -R a+rX /varlock-config
 
-FROM node:20-alpine AS frontend-build
+FROM node:26-alpine AS frontend-build
 WORKDIR /app
 COPY console/frontend/package.json ./
 RUN npm install --no-audit --no-fund
