@@ -22,6 +22,8 @@ tokens and console password stay in place behind it as a second layer.
        export BORDO_CONSOLE_HOST=bordo.example.com
        export BORDO_API_HOST=bordo-api.example.com
        export BORDO_ACCESS_EMAILS=you@example.com,teammate@example.com
+       export BORDO_WRITE_CLIENT_ID=<your seeding identity's client id>      # the runtime identity is read-only
+       export BORDO_WRITE_CLIENT_SECRET_FILE=./seed.secret                   # a file holding its client secret
        deploy/cloudflare/setup.sh
 
    It creates the tunnel, its routes, the DNS records, the service token, two Access policies and two

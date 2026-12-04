@@ -25,6 +25,11 @@
 # CLI, default 'bordo'), CF_SESSION_DURATION (default 24h), CF_TOKEN_DURATION (service token lifetime,
 # default 8760h = 1 year), --rotate-token, --dry-run.
 #
+# Writing to Infisical needs a machine identity that can WRITE. The stored runtime identity is read-only
+# by design, so pass your seeding identity: BORDO_WRITE_CLIENT_ID and BORDO_WRITE_CLIENT_SECRET_FILE (a
+# file holding its client secret). Without them the script uses the stored identity and the final step
+# fails if that one is read-only.
+#
 # Stores CLOUDFLARE_TUNNEL_TOKEN, BORDO_CF_ACCESS_CLIENT_ID and BORDO_CF_ACCESS_CLIENT_SECRET in the
 # Infisical project Bordo uses (through 'bordo secrets set'); nothing is written to a file. The
 # Cloudflare API token itself is only used here and never stored. Run 'bordo secrets init' first.
@@ -36,6 +41,16 @@ SESSION_DURATION="${CF_SESSION_DURATION:-24h}"
 TOKEN_DURATION="${CF_TOKEN_DURATION:-8760h}"
 CONF_DIR="${BORDO_DIR_CONF:-$(cd "$(dirname "$0")/.." && pwd)/bordo}"
 BORDO_BIN="${BORDO_BIN:-bordo}"
+# A write-capable identity for 'bordo secrets set' (see the header).
+WRITE_ARGS=()
+if [ -n "${BORDO_WRITE_CLIENT_ID:-}" ] && [ -n "${BORDO_WRITE_CLIENT_SECRET_FILE:-}" ]; then
+  [ -r "$BORDO_WRITE_CLIENT_SECRET_FILE" ] || { echo "error: cannot read BORDO_WRITE_CLIENT_SECRET_FILE" >&2; exit 1; }
+  WRITE_ARGS=(--client-id "$BORDO_WRITE_CLIENT_ID" --client-secret-file "$BORDO_WRITE_CLIENT_SECRET_FILE")
+elif [ -n "${BORDO_WRITE_CLIENT_ID:-}${BORDO_WRITE_CLIENT_SECRET_FILE:-}" ]; then
+  echo "error: set both BORDO_WRITE_CLIENT_ID and BORDO_WRITE_CLIENT_SECRET_FILE" >&2; exit 1
+else
+  echo "▸ note: no BORDO_WRITE_CLIENT_ID given; storing with the identity in bordo.conf, which fails if it is read-only" >&2
+fi
 ROTATE=0
 DRY=0
 for a in "$@"; do
@@ -196,7 +211,8 @@ upsert_app "$BORDO_API_HOST" "Bordo API" "$P_MACHINES" '{"service_auth_401_redir
 # ── store the tokens ────────────────────────────────────────────────────────────────────────────
 if [ "$DRY" = 1 ]; then info "dry-run: not storing anything"; exit 0; fi
 store() { # name value: the value goes over stdin, never on a command line
-  printf '%s' "$2" | "$BORDO_BIN" secrets set "$1" --dir "$CONF_DIR" >/dev/null || die "could not store $1"
+  printf '%s' "$2" | "$BORDO_BIN" secrets set "$1" --dir "$CONF_DIR" ${WRITE_ARGS[@]+"${WRITE_ARGS[@]}"} >/dev/null \
+    || die "could not store $1 (is the identity allowed to write? re-running the script is safe: it issues a new token)"
 }
 info "Storing the tokens in Infisical"
 store CLOUDFLARE_TUNNEL_TOKEN "$TUNNEL_TOKEN"
