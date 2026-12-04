@@ -53,7 +53,16 @@ func call(t *testing.T, ts *httptest.Server, method, path, ctype, body string) (
 	return res.StatusCode, out
 }
 
+// noDefaultGithubClient runs a test as if Bordo had no built-in GitHub OAuth app.
+func noDefaultGithubClient(t *testing.T) {
+	t.Helper()
+	old := defaultGithubClientID
+	defaultGithubClientID = ""
+	t.Cleanup(func() { defaultGithubClientID = old })
+}
+
 func TestConsoleSetupFlow(t *testing.T) {
+	noDefaultGithubClient(t)
 	ts := newConsoleTestServer(t)
 
 	code, out := call(t, ts, "GET", "/v1/setup/status", "", "")
@@ -93,6 +102,7 @@ func TestConsoleSetupFlow(t *testing.T) {
 }
 
 func TestGithubDeviceStartNeedsClientID(t *testing.T) {
+	noDefaultGithubClient(t)
 	ts := newConsoleTestServer(t)
 	if code, _ := call(t, ts, "POST", "/v1/github/device/start", "application/json", `{}`); code != http.StatusPreconditionFailed {
 		t.Fatalf("no client id = %d, want 412", code)
@@ -146,5 +156,26 @@ func TestBearerEquals(t *testing.T) {
 		if got := bearerEquals(c.header, c.token); got != c.want {
 			t.Errorf("bearerEquals(%q, %q) = %v, want %v", c.header, c.token, got, c.want)
 		}
+	}
+}
+
+func TestGithubClientIDPrecedence(t *testing.T) {
+	s := &Server{}
+	t.Setenv("BORDO_GITHUB_CLIENT_ID", "")
+	if got := s.githubClientID(); got != "Ov23ligxvSQkKjvfGqin" {
+		t.Fatalf("with nothing configured the built-in Bordo app is used, got %q", got)
+	}
+	t.Setenv("BORDO_GITHUB_CLIENT_ID", "from-env")
+	if got := s.githubClientID(); got != "from-env" {
+		t.Fatalf("the environment overrides the built-in app, got %q", got)
+	}
+}
+
+func TestDeviceFlowIsReadyOutOfTheBox(t *testing.T) {
+	t.Setenv("BORDO_GITHUB_CLIENT_ID", "")
+	ts := newConsoleTestServer(t)
+	_, out := call(t, ts, "GET", "/v1/setup/status", "", "")
+	if out["github_device_ready"] != true {
+		t.Fatalf("a fresh install should offer Connect with GitHub: %v", out)
 	}
 }

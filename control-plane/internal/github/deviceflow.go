@@ -16,7 +16,8 @@ var oauthDeviceURL = "https://github.com/login/device/code"
 
 // UserScopes are the OAuth scopes Bordo needs from a user login: create and push repos,
 // manage the build workflow, and push GHCR images, and let the cluster pull them (read:packages).
-const UserScopes = "repo workflow write:packages read:packages"
+// read:org lets the GitHub MCP server, which reuses this login, see organisations.
+const UserScopes = "repo workflow write:packages read:packages read:org"
 
 // DeviceStart is what the user needs to authorize a device flow: open VerificationURI and
 // type UserCode.

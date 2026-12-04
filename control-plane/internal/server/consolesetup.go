@@ -8,16 +8,24 @@ import (
 	"github.com/hasangenc0/bordo/control-plane/internal/settings"
 )
 
+// defaultGithubClientID is the client id of Bordo's own GitHub OAuth App. The device flow needs no
+// client secret, so this value is public by design (the GitHub CLI ships one the same way): it lets a
+// fresh install offer "Connect with GitHub" with no setup. A different app can be used with
+// BORDO_GITHUB_CLIENT_ID or the github_client_id setting.
+var defaultGithubClientID = "Ov23ligxvSQkKjvfGqin" // a variable so tests can exercise the no-client path
+
 // githubClientID returns the OAuth App client id used for the GitHub device flow:
-// BORDO_GITHUB_CLIENT_ID if set, else the github_client_id setting.
+// BORDO_GITHUB_CLIENT_ID if set, else the github_client_id setting, else Bordo's own app.
 func (s *Server) githubClientID() string {
 	if v := strings.TrimSpace(os.Getenv("BORDO_GITHUB_CLIENT_ID")); v != "" {
 		return v
 	}
 	if s.settingsStore != nil {
-		return strings.TrimSpace(s.settingsStore.GetOrDefault(settings.KeyGithubClientID, ""))
+		if v := strings.TrimSpace(s.settingsStore.GetOrDefault(settings.KeyGithubClientID, "")); v != "" {
+			return v
+		}
 	}
-	return ""
+	return defaultGithubClientID
 }
 
 // handleConsoleSetupStatus handles GET /v1/setup/status — what the console needs to
