@@ -41,7 +41,19 @@ EXPECT = {
 }
 # Optional for the service that lists them. (The supervisor itself requires its token.)
 OPTIONAL_BY_SERVICE = {"agent": {"ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "BORDO_SUPERVISOR_TOKEN"}}
-CALL = re.compile(r'infisical\(\s*"([A-Z_]+)"\s*,\s*"(/[a-z]+)"(?:\s*,\s*allowMissing=true)?\s*\)')
+# The plugin reads infisical(a, b) with a static first argument as (instanceId, secretName), so a name plus
+# a folder needs the 3-argument form infisical("_default", name, path). "_default" is the instance that
+# @initInfisical creates when it has no id.
+CALL = re.compile(r'infisical\(\s*"_default"\s*,\s*"([A-Z_]+)"\s*,\s*"(/[a-z]+)"(?:\s*,\s*allowMissing=true)?\s*\)')
+
+
+def positional_args(line):
+    """The positional arguments of each infisical(...) call on a line (named x=y arguments are not counted)."""
+    out = []
+    for m in re.finditer(r'infisical\(([^()]*)\)', line):
+        parts = [a.strip() for a in m.group(1).split(",") if a.strip()]
+        out.append([a for a in parts if not re.match(r'^[A-Za-z]+=', a)])
+    return out
 
 failures = []
 passes = 0
@@ -96,6 +108,10 @@ for svc, expect in EXPECT.items():
     # every infisical() call must match the pattern the stub (and our tests) understand
     calls = [l for l in items if "infisical(" in l]
     check(len(calls) == sum(1 for l in calls if CALL.search(l)) and calls, f"{svc}: every infisical() call is name + path")
+    # Regression guard for a real bug: with 2 positional arguments the plugin treats the first as an INSTANCE ID.
+    for l in calls:
+        for args in positional_args(l):
+            check(len(args) == 3 and args[0] == '"_default"', f"{svc}: infisical() needs (\"_default\", name, path), got {args}")
 
     code, env, out = run(text, GOOD)
     check(code == 0, f"{svc}: loads and runs with good values ({out.strip()[:300]})")
