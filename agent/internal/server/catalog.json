@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "note": "Verified on 2026-12-04 by probing each URL: OAuth entries answered 401 with protected-resource metadata, their authorization server offers dynamic client registration (RFC 7591), PKCE S256, public clients (auth method none) and refresh tokens. 'none' entries listed tools without credentials. Not exercised end to end from the app.",
+  "entries": [
+    {"id": "github", "name": "GitHub", "description": "Repositories, issues, pull requests, code search", "category": "Code & DevOps", "auth": "token", "url": "https://api.githubcopilot.com/mcp/",
+     "token": {"header": "Authorization", "prefix": "Bearer ", "label": "GitHub token (classic)", "placeholder": "ghp_…", "create_url": "https://github.com/settings/tokens/new?scopes=repo,read:org,gist&description=Bordo%20agent", "help": "Create a classic token with repo, read:org and gist, then paste it here. You can reuse the one you gave Bordo for builds."}},
+    {"id": "sentry", "name": "Sentry", "description": "Investigate errors and performance issues", "category": "Code & DevOps", "auth": "oauth", "url": "https://mcp.sentry.dev/mcp"},
+    {"id": "vercel", "name": "Vercel", "description": "Projects, deployments and logs", "category": "Code & DevOps", "auth": "oauth", "url": "https://mcp.vercel.com"},
+    {"id": "neon", "name": "Neon", "description": "Postgres databases and branches", "category": "Code & DevOps", "auth": "oauth", "url": "https://mcp.neon.tech/mcp"},
+    {"id": "prisma", "name": "Prisma", "description": "Prisma Postgres databases and migrations", "category": "Code & DevOps", "auth": "oauth", "url": "https://mcp.prisma.io/mcp"},
+    {"id": "posthog", "name": "PostHog", "description": "Product analytics, flags and experiments", "category": "Code & DevOps", "auth": "oauth", "url": "https://mcp.posthog.com/mcp"},
+    {"id": "context7", "name": "Context7", "description": "Up-to-date library documentation and code examples", "category": "Code & DevOps", "auth": "none", "url": "https://mcp.context7.com/mcp"},
+    {"id": "cloudflare-docs", "name": "Cloudflare Docs", "description": "Search the Cloudflare documentation", "category": "Code & DevOps", "auth": "none", "url": "https://docs.mcp.cloudflare.com/mcp"},
+    {"id": "deepwiki", "name": "DeepWiki", "description": "Ask questions about public GitHub repositories", "category": "Code & DevOps", "auth": "none", "url": "https://mcp.deepwiki.com/mcp"},
+    {"id": "huggingface", "name": "Hugging Face", "description": "Search models, datasets and papers", "category": "Code & DevOps", "auth": "none", "url": "https://huggingface.co/mcp"},
+    {"id": "notion", "name": "Notion", "description": "Search and edit pages and databases", "category": "Productivity", "auth": "oauth", "url": "https://mcp.notion.com/mcp"},
+    {"id": "linear", "name": "Linear", "description": "Issues, projects and cycles", "category": "Productivity", "auth": "oauth", "url": "https://mcp.linear.app/mcp"},
+    {"id": "atlassian", "name": "Atlassian", "description": "Jira and Confluence", "category": "Productivity", "auth": "oauth", "url": "https://mcp.atlassian.com/v2/mcp"},
+    {"id": "monday", "name": "monday.com", "description": "Boards, items and updates", "category": "Productivity", "auth": "oauth", "url": "https://mcp.monday.com/mcp"},
+    {"id": "airtable", "name": "Airtable", "description": "Bases, tables and records", "category": "Productivity", "auth": "oauth", "url": "https://mcp.airtable.com/mcp"},
+    {"id": "granola", "name": "Granola", "description": "Your meeting notes and transcripts", "category": "Productivity", "auth": "oauth", "url": "https://mcp.granola.ai/mcp"},
+    {"id": "stripe", "name": "Stripe", "description": "Customers, payments, subscriptions and docs", "category": "Business", "auth": "oauth", "url": "https://mcp.stripe.com"},
+    {"id": "paypal", "name": "PayPal", "description": "Invoices, orders and transactions", "category": "Business", "auth": "oauth", "url": "https://mcp.paypal.com/mcp"},
+    {"id": "intercom", "name": "Intercom", "description": "Conversations and contacts", "category": "Business", "auth": "oauth", "url": "https://mcp.intercom.com/mcp"},
+    {"id": "canva", "name": "Canva", "description": "Create and edit designs", "category": "Business", "auth": "oauth", "url": "https://mcp.canva.com/mcp"},
+    {"id": "webflow", "name": "Webflow", "description": "Sites, pages and CMS content", "category": "Business", "auth": "oauth", "url": "https://mcp.webflow.com/mcp"},
+    {"id": "wix", "name": "Wix", "description": "Sites and business data", "category": "Business", "auth": "oauth", "url": "https://mcp.wix.com/mcp"}
+  ]
+}

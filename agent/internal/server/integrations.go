@@ -127,6 +127,8 @@ func newIntegrations(s *Server) (*integrations, error) {
 func (i *integrations) routes(r chi.Router) {
 	r.Get("/integrations/mcp", i.list)
 	r.Post("/integrations/mcp", i.create)
+	r.Get("/integrations/catalog", i.catalogList)
+	r.Post("/integrations/mcp/catalog", i.catalogAdd)
 	r.Post("/integrations/mcp/oauth/complete", i.oauthComplete)
 	r.Delete("/integrations/mcp/{name}", i.remove)
 	r.Post("/integrations/mcp/{name}/reconnect", i.reconnect)
@@ -446,7 +448,7 @@ func (i *integrations) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
-	case !appNameRe.MatchString(req.Name) || req.Name == "oauth":
+	case !appNameRe.MatchString(req.Name) || req.Name == "oauth" || req.Name == "catalog":
 		fail(w, http.StatusBadRequest, "name must be 1-32 characters of a-z, 0-9, _ or -")
 		return
 	}
@@ -474,75 +476,89 @@ func (i *integrations) create(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	hasCreds := len(req.Headers) > 0 || (req.OAuth != nil && (req.OAuth.ClientSecret != "" || req.OAuth.ClientID != "" || len(req.OAuth.Scopes) > 0))
-	if hasCreds && i.vault == nil {
-		fail(w, http.StatusServiceUnavailable, "credentials cannot be stored on this server: "+i.vaultEr.Error())
+	v, code, msg := i.addServer(r.Context(), addSpec{Name: req.Name, URL: req.URL, Headers: req.Headers, OAuth: req.OAuth, AutoApprove: req.AutoApprove})
+	if msg != "" {
+		fail(w, code, msg)
 		return
 	}
+	writeJSON(w, http.StatusCreated, v)
+}
 
-	app := &appServer{Name: req.Name, URL: req.URL, AutoApprove: req.AutoApprove, Auth: "none"}
+// addSpec is a validated request to add a server: the shared input of the manual add and the catalog.
+type addSpec struct {
+	Name        string
+	URL         string
+	Headers     map[string]string
+	OAuth       *oauthReq
+	AutoApprove bool
+}
+
+// addServer stores a server's configuration and credentials, starts it and returns its view. The
+// caller has already validated every field. On failure it returns an HTTP status and a message that
+// is safe to show, and leaves nothing behind.
+func (i *integrations) addServer(ctx context.Context, spec addSpec) (apiServer, int, string) {
+	hasCreds := len(spec.Headers) > 0 || (spec.OAuth != nil && (spec.OAuth.ClientSecret != "" || spec.OAuth.ClientID != "" || len(spec.OAuth.Scopes) > 0))
+	if hasCreds && i.vault == nil {
+		return apiServer{}, http.StatusServiceUnavailable, "credentials cannot be stored on this server: " + i.vaultEr.Error()
+	}
+
+	app := &appServer{Name: spec.Name, URL: spec.URL, AutoApprove: spec.AutoApprove, Auth: "none"}
 	switch {
-	case len(req.Headers) > 0:
+	case len(spec.Headers) > 0:
 		app.Auth = "header"
-		for k := range req.Headers {
+		for k := range spec.Headers {
 			app.HeaderNames = append(app.HeaderNames, k)
 		}
 		sort.Strings(app.HeaderNames)
-	case req.OAuth != nil:
+	case spec.OAuth != nil:
 		app.Auth = "oauth"
 	}
 
 	i.mu.Lock()
-	if _, exists := i.apps[req.Name]; exists {
+	if _, exists := i.apps[spec.Name]; exists {
 		i.mu.Unlock()
-		fail(w, http.StatusConflict, "a server with that name already exists")
-		return
+		return apiServer{}, http.StatusConflict, "a server with that name already exists"
 	}
-	if _, exists := i.mcp.ServerStatus(req.Name); exists {
+	if _, exists := i.mcp.ServerStatus(spec.Name); exists {
 		i.mu.Unlock()
-		fail(w, http.StatusConflict, "a server with that name already exists")
-		return
+		return apiServer{}, http.StatusConflict, "a server with that name already exists"
 	}
 	if len(i.apps) >= maxAppServers {
 		i.mu.Unlock()
-		fail(w, http.StatusBadRequest, "too many servers")
-		return
+		return apiServer{}, http.StatusBadRequest, "too many servers"
 	}
 	if hasCreds {
-		cred := &vault.Credential{Headers: req.Headers}
-		if req.OAuth != nil {
-			cred.OAuth = &vault.OAuthCreds{ClientID: req.OAuth.ClientID, ClientSecret: req.OAuth.ClientSecret, Scopes: req.OAuth.Scopes}
+		cred := &vault.Credential{Headers: spec.Headers}
+		if spec.OAuth != nil {
+			cred.OAuth = &vault.OAuthCreds{ClientID: spec.OAuth.ClientID, ClientSecret: spec.OAuth.ClientSecret, Scopes: spec.OAuth.Scopes}
 		}
-		if err := i.vault.Put(req.Name, cred); err != nil {
+		if err := i.vault.Put(spec.Name, cred); err != nil {
 			i.mu.Unlock()
-			i.log.Error("integrations: storing credentials failed", "server", req.Name)
-			fail(w, http.StatusInternalServerError, "could not store the credentials")
-			return
+			i.log.Error("integrations: storing credentials failed", "server", spec.Name)
+			return apiServer{}, http.StatusInternalServerError, "could not store the credentials"
 		}
 	}
-	i.apps[req.Name] = app
+	i.apps[spec.Name] = app
 	if err := i.writeApps(); err != nil {
-		delete(i.apps, req.Name)
+		delete(i.apps, spec.Name)
 		if hasCreds {
-			_ = i.vault.Delete(req.Name)
+			_ = i.vault.Delete(spec.Name)
 		}
 		i.mu.Unlock()
 		i.log.Error("integrations: saving the server list failed", "reason", err.Error())
-		fail(w, http.StatusInternalServerError, "could not save the server")
-		return
+		return apiServer{}, http.StatusInternalServerError, "could not save the server"
 	}
 	i.mu.Unlock()
 
 	cfg := i.serverConfig(app)
-	cfg.Headers = req.Headers
-	if err := i.mcp.AddServer(r.Context(), req.Name, cfg); err != nil {
-		i.dropApp(req.Name)
-		fail(w, http.StatusBadRequest, err.Error())
-		return
+	cfg.Headers = spec.Headers
+	if err := i.mcp.AddServer(ctx, spec.Name, cfg); err != nil {
+		i.dropApp(spec.Name)
+		return apiServer{}, http.StatusBadRequest, err.Error()
 	}
-	i.log.Info("integrations: server added", "server", req.Name, "auth", app.Auth)
-	v, _ := i.viewOf(req.Name)
-	writeJSON(w, http.StatusCreated, v)
+	i.log.Info("integrations: server added", "server", spec.Name, "auth", app.Auth)
+	v, _ := i.viewOf(spec.Name)
+	return v, http.StatusCreated, ""
 }
 
 // dropApp forgets a server everywhere: list, config file and vault.
