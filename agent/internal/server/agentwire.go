@@ -196,6 +196,7 @@ func (s *Server) registerHarnessTools() {
 			return t != nil && isReadOnly(t)
 		},
 		ContextTokens: s.contextTokens(),
+		SaveReport:    work.WriteFile,
 	}
 	sub.System = func(profile string) string {
 		return harness.SystemPrompt(harness.PromptInfo{Now: time.Now(), Profile: profile})

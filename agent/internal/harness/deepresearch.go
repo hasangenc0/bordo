@@ -139,7 +139,37 @@ func (s *SubAgents) deepResearch(ctx context.Context, p map[string]any) (any, er
 	for i, u := range sources {
 		fmt.Fprintf(&b, "[%d] %s\n", i+1, u)
 	}
-	return b.String(), nil
+	report := b.String()
+	if s.SaveReport != nil {
+		if path, err := s.SaveReport(ctx, "research/"+reportName(q), report); err == nil {
+			report += "\nSaved in the workspace as " + path + "\n"
+		}
+	}
+	return report, nil
+}
+
+// reportName is a short file name for a question: date-free, lower case, dashes.
+func reportName(q string) string {
+	var b strings.Builder
+	dash := true
+	for _, r := range strings.ToLower(q) {
+		switch {
+		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+			b.WriteRune(r)
+			dash = false
+		case !dash:
+			b.WriteByte('-')
+			dash = true
+		}
+		if b.Len() >= 48 {
+			break
+		}
+	}
+	name := strings.Trim(b.String(), "-")
+	if name == "" {
+		name = "report"
+	}
+	return name + ".md"
 }
 
 func complete(ctx context.Context, p Provider, system, user string, max int) (string, error) {

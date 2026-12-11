@@ -33,6 +33,8 @@ type SubAgents struct {
 	ReadOnly func(name string) bool
 	// System builds a sub-agent's system prompt.
 	System func(profile string) string
+	// SaveReport stores a finished deep_research report as a file and returns its path; optional.
+	SaveReport func(ctx context.Context, name, content string) (string, error)
 	// ContextTokens bounds a sub-agent's transcript.
 	ContextTokens int
 }

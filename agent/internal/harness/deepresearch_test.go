@@ -16,3 +16,12 @@ func TestNumberSourcesDedupes(t *testing.T) {
 		t.Fatalf("got %v %q", s, ev)
 	}
 }
+
+func TestReportName(t *testing.T) {
+	if got := reportName("What's the state of  Go MCP SDKs?"); got != "what-s-the-state-of-go-mcp-sdks.md" {
+		t.Fatal(got)
+	}
+	if reportName("???") != "report.md" {
+		t.Fatal("empty fallback")
+	}
+}

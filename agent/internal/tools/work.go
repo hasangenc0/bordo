@@ -769,3 +769,17 @@ func truncLine(s string) string {
 	}
 	return s[:cut] + "…"
 }
+
+// WriteFile saves a file in the workspace of the chat ctx belongs to, for code that produces a
+// file itself (a research report) rather than through the model's write tool.
+func (w *WorkTools) WriteFile(ctx context.Context, path, content string) (string, error) {
+	dir, err := w.sessionDir(SessionFrom(ctx))
+	if err != nil {
+		return "", err
+	}
+	out, err := w.write(ctx, dir, map[string]any{"path": path, "content": content})
+	if err != nil {
+		return "", err
+	}
+	return out.(map[string]any)["path"].(string), nil
+}
