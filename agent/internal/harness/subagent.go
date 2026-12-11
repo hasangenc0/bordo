@@ -44,7 +44,7 @@ const (
 )
 
 // never offered to a sub-agent whatever the profile.
-var subExclude = map[string]bool{"task": true, "remember": true, "todo_write": true}
+var subExclude = map[string]bool{"task": true, "deep_research": true, "remember": true, "todo_write": true}
 
 func (s *SubAgents) allowed(profile string) (func(string) bool, error) {
 	switch profile {

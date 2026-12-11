@@ -27,7 +27,7 @@ const (
 // and they can run alongside other tools. MCP tools count as read-only only when the server marked
 // them so and no approval is required (see isReadOnly).
 var readOnlyTools = map[string]bool{
-	"ping": true, "skill": true, "todo_write": true, "web_search": true, "http_fetch": true,
+	"ping": true, "skill": true, "todo_write": true, "deep_research": true, "web_search": true, "http_fetch": true,
 	"read": true, "glob": true, "grep": true,
 	"template_list": true, "project_list": true, "project_get": true,
 	"build_list": true, "build_status": true, "build_logs": true,
@@ -202,6 +202,7 @@ func (s *Server) registerHarnessTools() {
 	}
 	s.subagents = sub
 	s.tools.Register(sub.Tool())
+	s.tools.Register(sub.DeepResearchTool())
 }
 
 // systemPrompt renders the prompt for one run.
