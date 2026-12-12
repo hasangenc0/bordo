@@ -33,7 +33,10 @@ func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return nil, fmt.Errorf("mkdir: %w", err)
 	}
-	db, err := sql.Open("sqlite", path)
+	// Several chats write at once (every finished turn, every new chat). Without a busy timeout a
+	// concurrent writer fails at once with SQLITE_BUSY and its messages are lost, so wait for the
+	// lock instead, and use WAL so readers do not block the writer.
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)")
 	if err != nil {
 		return nil, err
 	}

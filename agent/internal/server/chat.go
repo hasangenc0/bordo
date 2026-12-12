@@ -172,7 +172,11 @@ func (s *Server) runTurn(ctx context.Context, r *run, chatID, runKey string, ses
 			reply = "(the agent worked but wrote no reply)"
 		}
 		session.AddMessage("assistant", reply)
-		session.AppendTranscript(history[len(history)-1:], turn)
+		if len(history) > 0 { // history can be empty when the stored messages could not be read
+			session.AppendTranscript(history[len(history)-1:], turn)
+		} else {
+			session.AppendTranscript(nil, turn)
+		}
 		if chatID != "" && s.chats != nil {
 			pctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()

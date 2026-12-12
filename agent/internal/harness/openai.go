@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -16,6 +17,24 @@ type OpenAI struct {
 	Model  string
 	APIURL string
 	HTTP   *http.Client
+	// Headers are sent on every request in addition to the bearer token, for gateways that
+	// authenticate separately (Cloudflare AI Gateway's cf-aig-authorization, for one).
+	Headers map[string]string
+}
+
+// ParseHeaders reads "Name: value; Name2: value2" (the BORDO_LLM_HEADERS format). Entries without a
+// colon are ignored; the token header name is never taken from here.
+func ParseHeaders(s string) map[string]string {
+	out := map[string]string{}
+	for _, part := range strings.Split(s, ";") {
+		name, value, ok := strings.Cut(part, ":")
+		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+		if !ok || name == "" || value == "" {
+			continue
+		}
+		out[name] = value
+	}
+	return out
 }
 
 // NewOpenAI returns a provider for an OpenAI-compatible endpoint.
@@ -131,6 +150,9 @@ func (o *OpenAI) once(ctx context.Context, req Request) (*Response, error) {
 	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, o.APIURL, bytes.NewReader(data))
 	if err != nil {
 		return nil, err
+	}
+	for k, v := range o.Headers {
+		hr.Header.Set(k, v)
 	}
 	hr.Header.Set("Authorization", "Bearer "+o.Token)
 	hr.Header.Set("Content-Type", "application/json")

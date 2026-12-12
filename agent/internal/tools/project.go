@@ -143,7 +143,12 @@ func projectGetTool(cp *CPClient) *Tool {
 func projectDeleteTool(cp *CPClient) *Tool {
 	return &Tool{
 		Name:        "project_delete",
-		Description: "Delete a project by ID",
+		Description: "Delete a project by ID. Destructive: the user must approve first (an approval card appears and you wait for it).",
+		// Deleting cannot be undone, so it always asks, whoever or whatever suggested it.
+		ApprovalSummary: func(params map[string]any) string {
+			id, _ := params["id"].(string)
+			return "Delete project " + id + " (this cannot be undone)"
+		},
 		Schema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{

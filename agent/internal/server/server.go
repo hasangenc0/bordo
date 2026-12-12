@@ -300,6 +300,7 @@ func (s *Server) handleDeleteChat(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	s.runs.forget(id)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 

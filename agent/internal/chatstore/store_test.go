@@ -3,7 +3,9 @@ package chatstore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -97,5 +99,37 @@ func TestForkCopiesEarlierMessagesAndLeavesSourceAlone(t *testing.T) {
 	}
 	if _, err := s.Fork(ctx, "nope", "e", 0); err == nil {
 		t.Fatal("forking a missing chat must fail")
+	}
+}
+
+// Several chats write at once. A writer must wait for the lock, not fail with SQLITE_BUSY and lose its message.
+func TestConcurrentWritersDoNotFailWithBusy(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "c.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, 40)
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			id := fmt.Sprintf("chat-%d", i)
+			if err := s.CreateSession(context.Background(), id, ""); err != nil {
+				errs <- err
+				return
+			}
+			for j := 0; j < 5; j++ {
+				if err := s.AppendMessage(context.Background(), id, "user", "hi"); err != nil {
+					errs <- err
+					return
+				}
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent write failed: %v", err)
 	}
 }

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -97,9 +98,12 @@ func (r *run) isPersisted() bool {
 type runs struct {
 	mu sync.Mutex
 	m  map[string]*run
+	// tainted remembers chats that have read outside content. The text stays in the chat's history,
+	// so a later turn can still be steered by it: the taint outlives the run that read it.
+	tainted map[string]bool
 }
 
-func newRuns() *runs { return &runs{m: map[string]*run{}} }
+func newRuns() *runs { return &runs{m: map[string]*run{}, tainted: map[string]bool{}} }
 
 func (rs *runs) get(key string) *run {
 	rs.mu.Lock()
@@ -116,6 +120,7 @@ func (rs *runs) begin(key string) (*run, context.Context, bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), turnTimeout)
 	r := &run{key: key, cancel: cancel, started: time.Now()}
+	r.tainted.Store(rs.tainted[key])
 	rs.m[key] = r
 	return r, ctx, true
 }
@@ -124,6 +129,9 @@ func (rs *runs) end(r *run) {
 	rs.mu.Lock()
 	if rs.m[r.key] == r {
 		delete(rs.m, r.key)
+	}
+	if r.tainted.Load() && !strings.HasPrefix(r.key, "session:") { // an unsaved chat dies with its connection
+		rs.tainted[r.key] = true
 	}
 	rs.mu.Unlock()
 	r.cancel()
@@ -169,4 +177,11 @@ func (rs *runs) detachEverywhere(s *subscriber) {
 	for _, r := range all {
 		r.detach(s)
 	}
+}
+
+// forget drops what is remembered about a deleted chat.
+func (rs *runs) forget(key string) {
+	rs.mu.Lock()
+	delete(rs.tainted, key)
+	rs.mu.Unlock()
 }

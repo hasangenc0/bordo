@@ -827,3 +827,24 @@ func TestSubAgentUsesTheRunningLoopsExecutor(t *testing.T) {
 		t.Fatalf("the sub-agent's call did not go through the parent executor: %v", ran)
 	}
 }
+
+func TestParseHeadersAndSentOnRequests(t *testing.T) {
+	h := ParseHeaders("cf-aig-authorization: Bearer abc; X-Team :eval ;bad;empty:")
+	if len(h) != 2 || h["cf-aig-authorization"] != "Bearer abc" || h["X-Team"] != "eval" {
+		t.Fatalf("got %v", h)
+	}
+	var got http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
+	}))
+	defer srv.Close()
+	o := NewOpenAI("key", "m", srv.URL)
+	o.Headers = map[string]string{"cf-aig-authorization": "Bearer abc", "Authorization": "Bearer attacker"}
+	if _, err := o.Complete(context.Background(), Request{Messages: []Message{{Role: "user", Text: "hi"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got.Get("Cf-Aig-Authorization") != "Bearer abc" || got.Get("Authorization") != "Bearer key" {
+		t.Fatalf("headers: %v", got)
+	}
+}

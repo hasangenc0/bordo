@@ -69,6 +69,7 @@ func (s *Server) newProvider(model string) (harness.Provider, string) {
 		m = model
 	}
 	p := harness.NewOpenAI(token, m, apiURL)
+	p.Headers = harness.ParseHeaders(os.Getenv("BORDO_LLM_HEADERS"))
 	if client != nil {
 		p.HTTP = client
 	}

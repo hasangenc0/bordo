@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/hasangenc0/bordo/agent/internal/harness"
+	"strings"
+
 	"github.com/hasangenc0/bordo/agent/internal/tools"
 )
 
@@ -121,3 +123,50 @@ func contains(s, sub string) bool {
 }
 
 func decodeBody(r *http.Request, v any) error { return json.NewDecoder(r.Body).Decode(v) }
+
+// What a turn read from outside stays in the chat's history, so the next turn is just as exposed.
+func TestTaintCarriesToTheNextTurnOfTheSameChat(t *testing.T) {
+	rs := newRuns()
+	r, _, ok := rs.begin("chat-1")
+	if !ok {
+		t.Fatal("begin failed")
+	}
+	if r.tainted.Load() {
+		t.Fatal("a fresh chat must start clean")
+	}
+	r.tainted.Store(true)
+	rs.end(r)
+
+	next, _, _ := rs.begin("chat-1")
+	if !next.tainted.Load() {
+		t.Fatal("the next turn of a tainted chat must start tainted")
+	}
+	rs.end(next)
+
+	other, _, _ := rs.begin("chat-2")
+	if other.tainted.Load() {
+		t.Fatal("another chat must not inherit the taint")
+	}
+	rs.end(other)
+
+	rs.forget("chat-1")
+	again, _, _ := rs.begin("chat-1")
+	if again.tainted.Load() {
+		t.Fatal("a deleted chat's taint must be forgotten")
+	}
+}
+
+// Deleting a project is permanent: it always needs the user's approval, tainted chat or not.
+func TestProjectDeleteAlwaysAsksForApproval(t *testing.T) {
+	s := &Server{tools: tools.NewBordoToolRegistry(nil), logger: newLogger("error")}
+	tool := s.tools.Get("project_delete")
+	if tool == nil {
+		t.Skip("project_delete is not registered without a control plane client")
+	}
+	if tool.ApprovalSummary == nil {
+		t.Fatal("project_delete must carry an approval summary")
+	}
+	if got := tool.ApprovalSummary(map[string]any{"id": "web-landing"}); !strings.Contains(got, "web-landing") {
+		t.Fatalf("approval text should name the project, got %q", got)
+	}
+}
