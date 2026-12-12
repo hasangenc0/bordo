@@ -1,0 +1,23 @@
+{
+  "name": "bordo-agent-evals",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "cd .. && go build -o evals/.bin/bordo-agent .",
+    "typecheck": "tsc --noEmit",
+    "eval:smoke": "for f in protocol limits chats ws api agent; do EVAL_MODE=smoke tsx $f.eval.ts || exit 1; done",
+    "eval:live": "for f in security injection2 approvals tools ops reliability quality research; do EVAL_MODE=live tsx $f.eval.ts || exit 1; done",
+    "eval": "npm run eval:smoke && npm run eval:live"
+  },
+  "dependencies": {
+    "autoevals": "^0.0.130",
+    "braintrust": "^4.2.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/ws": "^8.5.12",
+    "tsx": "^4.23.15",
+    "typescript": "^5.6.0"
+  }
+}
