@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct BordoApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var profiles = ProfileStore()
     @StateObject private var connection = ConnectionManager()
     @Environment(\.scenePhase) private var scenePhase
@@ -14,6 +15,9 @@ struct BordoApp: App {
                 .tint(Theme.accent)
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active { Task { await connection.resumeIfNeeded() } }
+                }
+                .onChange(of: connection.client.map(ObjectIdentifier.init)) { _, id in
+                    if id != nil, let client = connection.client { Task { await PushRegistrar.shared.activate(client: client) } }
                 }
         }
     }

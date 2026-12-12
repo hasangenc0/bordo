@@ -26,6 +26,7 @@ import (
 	"github.com/hasangenc0/bordo/agent/internal/chatstore"
 	"github.com/hasangenc0/bordo/agent/internal/harness"
 	"github.com/hasangenc0/bordo/agent/internal/mcpclient"
+	"github.com/hasangenc0/bordo/agent/internal/push"
 	"github.com/hasangenc0/bordo/agent/internal/tools"
 )
 
@@ -49,6 +50,7 @@ type Server struct {
 	chats    *chatstore.Store
 	cpClient *tools.CPClient
 	runs     *runs
+	push     *push.Notifier
 
 	// The harness (ADR-0007): standing instructions, skills, MCP servers and sub-agents.
 	home      string
@@ -196,6 +198,10 @@ func Run(ctx context.Context, cfg Config) error {
 	s.router.Post("/chats/{id}/fork", s.handleForkChat)
 
 	// Approval shortcuts (proxy to control plane)
+	s.router.Get("/push/status", s.handlePushStatus)
+	s.router.Post("/push/register", s.handlePushRegister)
+	s.router.Delete("/push/register", s.handlePushUnregister)
+
 	s.router.Post("/approvals/{id}/approve", s.makeApprovalHandler("approve"))
 	s.router.Post("/approvals/{id}/reject", s.makeApprovalHandler("reject"))
 

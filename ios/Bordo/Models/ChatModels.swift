@@ -7,6 +7,10 @@ struct ToolActivity: Equatable {
     var status: Status
     var data: JSON = .null
     var error: String = ""
+    /// deep_research only: the stage it reports and how much it has read so far.
+    var progress: String = ""
+    var searches: Int = 0
+    var pages: Int = 0
 }
 
 struct ChatMessage: Identifiable, Equatable {

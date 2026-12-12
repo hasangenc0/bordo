@@ -34,6 +34,13 @@
 # BORDO_LLM_EFFORT=                         # low | medium | high | xhigh | max
 # BORDO_SANDBOX_ALLOW_CIDRS=10.0.0.5/32     # let the code sandbox reach an internal mirror
 
+# ── Phone notifications (optional) ───────────────────────────────────────────
+# Needs an Apple Developer key; see docs/guides/notifications.md. The .p8 key is a secret: store it in
+# Infisical as BORDO_APNS_KEY under /agent. These three are not secret.
+# BORDO_APNS_KEY_ID=
+# BORDO_APNS_TEAM_ID=
+# BORDO_APNS_TOPIC=io.bordo.ios    # the app's bundle id
+
 # ── Other ────────────────────────────────────────────────────────────────────
 # BORDO_GITHUB_CLIENT_ID=         # OAuth App client id for "Connect GitHub" (public, not secret)
 

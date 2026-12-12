@@ -166,6 +166,7 @@ func workspaceID(chatID, runKey string) string {
 // skills, todos, memory and sub-agents.
 func (s *Server) registerHarnessTools() {
 	s.home = bordoHome()
+	s.initPush()
 	var warn []string
 	s.skills, warn = harness.LoadSkills(filepath.Join(s.home, "skills"))
 	for _, w := range warn {

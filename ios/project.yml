@@ -28,6 +28,11 @@ targets:
     type: application
     platform: iOS
     sources: [Bordo]
+    entitlements:
+      path: Bordo/Bordo.entitlements
+      properties:
+        # Apple swaps this for production when the app is archived for distribution.
+        aps-environment: development
     dependencies:
       - package: Citadel
       - package: swift-nio

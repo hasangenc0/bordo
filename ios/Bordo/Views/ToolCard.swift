@@ -14,11 +14,11 @@ struct ToolCard: View {
         "build_status": "Checked build", "build_logs": "Fetched build logs", "deploy": "Deployed",
         "deploy_status": "Checked release", "deploy_logs": "Fetched deploy logs", "rollback": "Rolled back",
         "region_list": "Listed regions", "region_add": "Added region", "region_health": "Checked region health",
-        "fleet_overview": "Fleet overview", "metrics_query": "Queried metrics", "logs_query": "Queried logs",
+        "fleet_overview": "Fleet overview", "deep_research": "Researched", "metrics_query": "Queried metrics", "logs_query": "Queried logs",
     ]
     private static let running: [String: String] = [
         "code_checkout": "Checking out code", "code_read_file": "Reading", "code_write_file": "Writing",
-        "code_edit_file": "Editing", "code_commit_push": "Pushing branch", "deploy": "Deploying", "build_trigger": "Starting build",
+        "code_edit_file": "Editing", "code_commit_push": "Pushing branch", "deploy": "Deploying", "build_trigger": "Starting build", "deep_research": "Researching",
     ]
     private static let alwaysOpen: Set<String> = ["code_diff", "code_commit_push", "code_open_pr", "region_add", "deploy", "rollback", "build_trigger"]
 
@@ -30,6 +30,7 @@ struct ToolCard: View {
         case name.hasPrefix("region"), name.hasPrefix("fleet"): return "globe"
         case name.hasPrefix("metrics"), name.hasPrefix("logs"): return "chart.xyaxis.line"
         case name.hasPrefix("project"): return "shippingbox"
+        case name == ResearchProgress.tool: return "doc.text.magnifyingglass"
         default: return "checkmark.circle"
         }
     }
@@ -37,7 +38,7 @@ struct ToolCard: View {
     private var title: String {
         let pretty = tool.name.replacingOccurrences(of: "_", with: " ")
         let base = tool.status == .running ? (Self.running[tool.name] ?? (Self.labels[tool.name] ?? pretty) + "…") : (Self.labels[tool.name] ?? pretty)
-        let target = [tool.input["path"], tool.input["query"], tool.input["name"], tool.input["region"]].compactMap { $0.string?.nonEmpty }.first
+        let target = [tool.input["path"], tool.input["query"], tool.input["name"], tool.input["region"], tool.input["question"]].compactMap { $0.string?.nonEmpty }.first
         let full = target.map { "\(base) \($0)" } ?? base
         return tool.status == .error ? "\(full) — failed" : full
     }
@@ -60,6 +61,9 @@ struct ToolCard: View {
             }
             .buttonStyle(.plain)
 
+            if tool.status == .running, tool.name == ResearchProgress.tool, !ResearchProgress.summary(tool).isEmpty {
+                Text(ResearchProgress.summary(tool)).font(.caption).foregroundStyle(.secondary)
+            }
             if tool.status == .error, !tool.error.isEmpty { Text(tool.error).font(.caption).foregroundStyle(.red) }
             if tool.status == .done, Self.alwaysOpen.contains(tool.name) { rich }
             if open {

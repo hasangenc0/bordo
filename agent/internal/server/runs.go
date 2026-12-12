@@ -24,8 +24,9 @@ type subscriber struct {
 // that started it: closing the UI, switching tabs or losing the phone's connection does not stop
 // it, and a client that connects later is replayed what it missed and then follows it live.
 type run struct {
-	key    string
-	cancel context.CancelFunc
+	key     string
+	cancel  context.CancelFunc
+	started time.Time
 
 	mu        sync.Mutex
 	frames    [][]byte
@@ -110,7 +111,7 @@ func (rs *runs) begin(key string) (*run, context.Context, bool) {
 		return nil, nil, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), turnTimeout)
-	r := &run{key: key, cancel: cancel}
+	r := &run{key: key, cancel: cancel, started: time.Now()}
 	rs.m[key] = r
 	return r, ctx, true
 }

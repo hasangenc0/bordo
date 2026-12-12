@@ -64,6 +64,10 @@ services:
       - BORDO_ANTHROPIC_MODEL=${BORDO_ANTHROPIC_MODEL:-}
       - BORDO_SUBAGENT_MODEL=${BORDO_SUBAGENT_MODEL:-}
       - BORDO_LLM_EFFORT=${BORDO_LLM_EFFORT:-}
+      # Phone notifications when a long run finishes (docs/guides/notifications.md). The .p8 key itself is in Infisical.
+      - BORDO_APNS_KEY_ID=${BORDO_APNS_KEY_ID:-}
+      - BORDO_APNS_TEAM_ID=${BORDO_APNS_TEAM_ID:-}
+      - BORDO_APNS_TOPIC=${BORDO_APNS_TOPIC:-}
       # Where the opt-in supervisor listens (see bordo-supervisor below); unreachable when the profile is off.
       - BORDO_SUPERVISOR_URL=http://bordo-supervisor:7404
     networks:

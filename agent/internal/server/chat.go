@@ -242,6 +242,7 @@ func (s *Server) runTurn(ctx context.Context, r *run, chatID, runKey string, ses
 		}
 	default:
 		persist(fullReply, added)
+		s.notifyDone(r, chatID, fullReply)
 	}
 	finish()
 }

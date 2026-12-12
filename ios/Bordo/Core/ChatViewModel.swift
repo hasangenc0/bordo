@@ -132,6 +132,7 @@ final class ChatViewModel: ObservableObject {
             busy = false
             messages.append(ChatMessage(id: nextID("e"), role: .assistant, content: f.content.nonEmpty ?? "Something went wrong", isError: true))
         case .tool_call:
+            if ResearchProgress.absorb(f.toolName, into: &messages) { return }
             messages.append(ChatMessage(id: nextID("t"), role: .assistant, content: "",
                                         tool: ToolActivity(name: f.toolName.nonEmpty ?? "tool", input: f.json["input"], status: .running)))
         case .tool_result:
