@@ -376,3 +376,8 @@ func sanitizeBlock(typ string, b json.RawMessage) json.RawMessage {
 	}
 	return out
 }
+
+// WithEffort returns a provider for the same account and model at a different effort setting.
+func (a *Anthropic) WithEffort(effort string) *Anthropic {
+	return &Anthropic{Token: a.Token, Model: a.Model, APIURL: a.APIURL, HTTP: a.HTTP, Effort: effort}
+}

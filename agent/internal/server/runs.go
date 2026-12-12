@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -35,6 +36,9 @@ type run struct {
 	stopped   bool // the user pressed stop
 	shutdown  bool // the agent is shutting down
 	persisted bool // the final reply is in the chat store
+	// tainted is set once a tool returned content from outside (web, MCP). From then on, tools that
+	// change things need approval even when they would normally run on their own.
+	tainted atomic.Bool
 }
 
 // emit records a frame for replay and delivers it to every attached client.

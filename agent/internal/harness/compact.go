@@ -2,6 +2,8 @@ package harness
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -55,7 +57,7 @@ func (a *Agent) fit(ctx context.Context, system string, transcript []Message) ([
 	}
 	// Any edit to earlier messages makes the thinking blocks after it invalid, so an edited view
 	// carries none.
-	view, cleared := clearOldResults(StripThinking(transcript), budget*3/4-estimate(system, toolsForSize, nil))
+	view, cleared := clearOldResults(StripThinking(transcript), budget*3/4-estimate(system, toolsForSize, nil), a.archiveFunc(ctx))
 	if estimate(system, toolsForSize, view) <= budget {
 		return view, fmt.Sprintf("cleared %d old tool outputs to fit the context window", cleared)
 	}
@@ -65,17 +67,27 @@ func (a *Agent) fit(ctx context.Context, system string, transcript []Message) ([
 	if split <= 0 {
 		return view, ""
 	}
+	saved := ""
+	if a.Archive != nil {
+		if p, err := a.Archive(ctx, "transcripts", transcriptText(view[:split], 0, 0)); err == nil {
+			saved = p
+		}
+	}
 	summary, err := a.summarise(ctx, view[:split])
 	if err != nil || strings.TrimSpace(summary) == "" {
 		summary = "(the earlier part of this conversation was dropped to fit the context window; its details are no longer available)"
 	}
-	out := append([]Message{{Role: "user", Text: "[Summary of the earlier conversation, replacing it to save space]\n" + summary}}, view[split:]...)
+	head := "[Summary of the earlier conversation, replacing it to save space]\n"
+	if saved != "" {
+		head = "[Summary of the earlier conversation, replacing it to save space. The full earlier text is saved in the workspace at " + saved + "; search it with grep if a detail is missing.]\n"
+	}
+	out := append([]Message{{Role: "user", Text: head + summary}}, view[split:]...)
 	return out, "summarised the earlier conversation to fit the context window"
 }
 
 // clearOldResults replaces the oldest large tool results with a placeholder until the transcript
 // is at most target characters... in tokens. It copies; the input is untouched.
-func clearOldResults(msgs []Message, targetTokens int) ([]Message, int) {
+func clearOldResults(msgs []Message, targetTokens int, archive func(string) string) ([]Message, int) {
 	out := make([]Message, len(msgs))
 	copy(out, msgs)
 	// Result messages from the newest backwards; the newest keepRecentResults stay as they are.
@@ -103,7 +115,11 @@ func clearOldResults(msgs []Message, targetTokens int) ([]Message, int) {
 		for j, r := range out[i].ToolResults {
 			if len(r.Content) > clearableBytes {
 				total -= len(r.Content)
-				r.Content = fmt.Sprintf("[output cleared to save space: %d bytes. Run the tool again if you need it.]", len(r.Content))
+				if p := archiveOr(archive, r.Content); p != "" {
+					r.Content = fmt.Sprintf("[output cleared to save space: %d bytes, saved in the workspace at %s. Read that file if you need it.]", len(r.Content), p)
+				} else {
+					r.Content = fmt.Sprintf("[output cleared to save space: %d bytes. Run the tool again if you need it.]", len(r.Content))
+				}
 				total += len(r.Content)
 				cleared++
 			}
@@ -139,7 +155,36 @@ func splitPoint(msgs []Message, tailChars int) int {
 
 const summarisePrompt = `You are compacting the start of a long working session so the work can continue with less text. Write a dense summary that a fresh assistant could continue from. Include: the user's goals and constraints in their own terms; decisions made and why; what was done (files changed, commands run, services touched), with exact names, paths, URLs and identifiers; what is still open or failing; facts learned that are not obvious. Omit pleasantries and anything that can be re-derived by a tool call. No preamble.`
 
-func (a *Agent) summarise(ctx context.Context, head []Message) (string, error) {
+func archiveOr(archive func(string) string, content string) string {
+	if archive == nil {
+		return ""
+	}
+	return archive(content)
+}
+
+// archiveFunc saves cleared tool output once per distinct content. The path derives from a hash of
+// the content, so the placeholder is identical on every call and the prompt cache is not disturbed.
+func (a *Agent) archiveFunc(ctx context.Context) func(string) string {
+	if a.Archive == nil {
+		return nil
+	}
+	return func(content string) string {
+		sum := sha256.Sum256([]byte(content))
+		key := hex.EncodeToString(sum[:])
+		if p, ok := a.archived.Load(key); ok {
+			return p.(string)
+		}
+		p, err := a.Archive(ctx, "outputs", content)
+		if err != nil {
+			return ""
+		}
+		a.archived.Store(key, p)
+		return p
+	}
+}
+
+// transcriptText renders messages as plain text; a limit of 0 keeps everything.
+func transcriptText(head []Message, resultLimit, callLimit int) string {
 	var b strings.Builder
 	for _, m := range head {
 		switch {
@@ -149,18 +194,22 @@ func (a *Agent) summarise(ctx context.Context, head []Message) (string, error) {
 			}
 			for _, c := range m.ToolCalls {
 				in, _ := json.Marshal(c.Input)
-				fmt.Fprintf(&b, "TOOL CALL %s %s\n", c.Name, clip(string(in), 600))
+				fmt.Fprintf(&b, "TOOL CALL %s %s\n", c.Name, clipN(string(in), callLimit))
 			}
 		default:
 			for _, r := range m.ToolResults {
-				fmt.Fprintf(&b, "TOOL RESULT: %s\n", clip(r.Content, 1200))
+				fmt.Fprintf(&b, "TOOL RESULT: %s\n", clipN(r.Content, resultLimit))
 			}
 			if m.Text != "" {
 				fmt.Fprintf(&b, "USER: %s\n", m.Text)
 			}
 		}
 	}
-	text := b.String()
+	return b.String()
+}
+
+func (a *Agent) summarise(ctx context.Context, head []Message) (string, error) {
+	text := transcriptText(head, 1200, 600)
 	const maxIn = 400_000
 	if len(text) > maxIn {
 		text = text[len(text)-maxIn:]
@@ -181,4 +230,11 @@ func clip(s string, n int) string {
 		return s
 	}
 	return s[:n] + "…"
+}
+
+func clipN(s string, n int) string {
+	if n <= 0 {
+		return s
+	}
+	return clip(s, n)
 }

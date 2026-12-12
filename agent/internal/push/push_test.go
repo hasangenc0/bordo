@@ -41,10 +41,10 @@ func TestSendSignsJWTAndDelivers(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.sandbox, n.prod = srv.URL, srv.URL
-	if err := n.Register(tok, true); err != nil {
+	if err := n.Register(tok, true, nil); err != nil {
 		t.Fatal(err)
 	}
-	sent, err := n.Send(context.Background(), "Bordo", "Research finished", "chat1")
+	sent, err := n.Send(context.Background(), KindFinished, "Bordo", "Research finished", "chat1")
 	if err != nil || sent != 1 {
 		t.Fatalf("sent=%d err=%v", sent, err)
 	}
@@ -74,8 +74,8 @@ func TestDeadDeviceIsForgotten(t *testing.T) {
 	defer srv.Close()
 	n, _ := New(Config{Key: pemKey, KeyID: "K", TeamID: "T", Topic: "x"}, "")
 	n.prod = srv.URL
-	_ = n.Register(tok, false)
-	if _, err := n.Send(context.Background(), "a", "b", ""); err != nil {
+	_ = n.Register(tok, false, nil)
+	if _, err := n.Send(context.Background(), KindFinished, "a", "b", ""); err != nil {
 		t.Fatal(err)
 	}
 	if n.Count() != 0 {
@@ -86,15 +86,34 @@ func TestDeadDeviceIsForgotten(t *testing.T) {
 func TestRegisterValidatesAndPersists(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "d.json")
 	n, _ := New(Config{}, p)
-	if n.Register("not hex!", false) == nil {
+	if n.Register("not hex!", false, nil) == nil {
 		t.Fatal("bad token accepted")
 	}
-	_ = n.Register(tok, false)
+	_ = n.Register(tok, false, nil)
 	n2, _ := New(Config{}, p)
 	if n2.Count() != 1 {
 		t.Fatal("not persisted")
 	}
 	if n2.Enabled() {
 		t.Fatal("must be disabled without config")
+	}
+}
+
+func TestMutedKindsAreNotSent(t *testing.T) {
+	pemKey, _ := testKey(t)
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++ }))
+	defer srv.Close()
+	n, _ := New(Config{Key: pemKey, KeyID: "K", TeamID: "T", Topic: "x"}, "")
+	n.prod = srv.URL
+	_ = n.Register(tok, false, []string{KindFinished, "bogus"})
+	if sent, _ := n.Send(context.Background(), KindFinished, "a", "b", ""); sent != 0 || hits != 0 {
+		t.Fatal("a muted kind was sent")
+	}
+	if sent, _ := n.Send(context.Background(), KindApproval, "a", "b", ""); sent != 1 {
+		t.Fatalf("an unmuted kind was not sent: %d", sent)
+	}
+	if sent, _ := n.Send(context.Background(), KindTest, "a", "b", ""); sent != 1 {
+		t.Fatal("test notifications must always go through")
 	}
 }

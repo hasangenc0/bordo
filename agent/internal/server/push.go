@@ -32,36 +32,68 @@ func (s *Server) initPush() {
 	s.push = n
 }
 
-// notifyDone tells the owner's phone that a long run finished, when nobody is watching it.
-func (s *Server) notifyDone(r *run, chatID, reply string) {
+// watched reports whether a client is attached to the run right now.
+func (r *run) watched() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.subs) > 0
+}
+
+// notify sends a phone notification in the background. It does nothing when notifications are off.
+func (s *Server) notify(kind, title, body, thread string) {
 	if s.push == nil || !s.push.Enabled() {
 		return
 	}
-	r.mu.Lock()
-	skip := r.stopped || r.shutdown || len(r.subs) > 0 || time.Since(r.started) < notifyAfter
-	r.mu.Unlock()
-	if skip {
-		return
-	}
-	body := strings.Join(strings.Fields(reply), " ")
-	if body == "" {
-		body = "Your request is done."
-	}
+	body = strings.Join(strings.Fields(body), " ")
 	if rs := []rune(body); len(rs) > 140 {
 		body = string(rs[:140]) + "…"
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		if _, err := s.push.Send(ctx, "Bordo finished", body, chatID); err != nil {
+		if _, err := s.push.Send(ctx, kind, title, body, thread); err != nil {
 			s.logger.Warn("push notification failed", "error", err)
 		}
 	}()
 }
 
+// notifyDone tells the owner's phone that a long run finished, when nobody is watching it.
+func (s *Server) notifyDone(r *run, chatID, reply string) {
+	r.mu.Lock()
+	skip := r.stopped || r.shutdown || time.Since(r.started) < notifyAfter
+	r.mu.Unlock()
+	if skip || r.watched() {
+		return
+	}
+	if strings.TrimSpace(reply) == "" {
+		reply = "Your request is done."
+	}
+	s.notify(push.KindFinished, "Bordo finished", reply, chatID)
+}
+
+// notifyFailed tells the phone that a long run ended in an error.
+func (s *Server) notifyFailed(r *run, chatID string, err error) {
+	r.mu.Lock()
+	skip := r.stopped || r.shutdown || time.Since(r.started) < notifyAfter
+	r.mu.Unlock()
+	if skip || r.watched() {
+		return
+	}
+	s.notify(push.KindFailed, "Bordo hit a problem", err.Error(), chatID)
+}
+
+// notifyApproval tells the phone that the agent is waiting for a decision, when the app is closed.
+func (s *Server) notifyApproval(r *run, summary string) {
+	if r.watched() {
+		return
+	}
+	s.notify(push.KindApproval, "Bordo needs your approval", summary, r.key)
+}
+
 type pushRegistration struct {
-	Token   string `json:"token"`
-	Sandbox bool   `json:"sandbox"`
+	Token   string   `json:"token"`
+	Sandbox bool     `json:"sandbox"`
+	Mute    []string `json:"mute"`
 }
 
 func (s *Server) handlePushRegister(w http.ResponseWriter, r *http.Request) {
@@ -73,7 +105,7 @@ func (s *Server) handlePushRegister(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	if err := s.push.Register(req.Token, req.Sandbox); err != nil {
+	if err := s.push.Register(req.Token, req.Sandbox, req.Mute); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
@@ -99,4 +131,24 @@ func (s *Server) handlePushStatus(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": s.push.Enabled(), "devices": s.push.Count()})
+}
+
+// handlePushTest sends a test notification so the owner can tell whether notifications reach the
+// phone, and why not when they do not.
+func (s *Server) handlePushTest(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case s.push == nil || !s.push.Enabled():
+		writeJSON(w, http.StatusOK, map[string]any{"sent": 0, "problem": "The server has no Apple push key configured (see docs/guides/notifications.md)."})
+	case s.push.Count() == 0:
+		writeJSON(w, http.StatusOK, map[string]any{"sent": 0, "problem": "No phone is registered. Open the app, allow notifications, and try again."})
+	default:
+		n, err := s.push.Send(r.Context(), push.KindTest, "Bordo", "Notifications work.", "test")
+		out := map[string]any{"sent": n}
+		if err != nil {
+			out["problem"] = err.Error()
+		} else if n == 0 {
+			out["problem"] = "Apple accepted no device. Re-open the app to register again."
+		}
+		writeJSON(w, http.StatusOK, out)
+	}
 }

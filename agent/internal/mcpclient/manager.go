@@ -342,6 +342,8 @@ func (m *Manager) makeTool(s *server, def toolDef, name string) *tools.Tool {
 			b, _ := json.Marshal(params)
 			return fmt.Sprintf("%s: %s %s", serverName, toolOrig, truncate(string(b), summaryLimit))
 		}
+	} else {
+		t.AutoApproved = !def.readOnly()
 	}
 	return t
 }

@@ -32,6 +32,8 @@
 # BORDO_ANTHROPIC_MODEL=claude-sonnet-5-5   # claude-opus-5-5 for the hardest work
 # BORDO_SUBAGENT_MODEL=claude-haiku-5-5     # a cheaper model for sub-agents (optional)
 # BORDO_LLM_EFFORT=                         # low | medium | high | xhigh | max
+# BORDO_SUBAGENT_EFFORT=low                 # effort for sub-agents and deep_research workers (Anthropic only)
+# BORDO_RUN_TOKEN_BUDGET=3000000            # stop one chat turn after this many input+output tokens (0 = no limit)
 # BORDO_SANDBOX_ALLOW_CIDRS=10.0.0.5/32     # let the code sandbox reach an internal mirror
 
 # ── Phone notifications (optional) ───────────────────────────────────────────

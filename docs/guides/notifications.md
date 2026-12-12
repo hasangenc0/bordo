@@ -33,3 +33,10 @@ through Apple's servers, so keep that in mind for sensitive replies.
 
 Debug builds register with Apple's sandbox, release builds with production; the agent picks the right
 host per device.
+
+## Kinds and testing
+
+Three kinds: **finished** and **failed** (only for runs longer than 20 seconds) and **approval** (the agent is
+waiting for a decision). None is sent while the app is attached to that chat. The app can mute a kind per phone
+when it registers (`POST /push/register` with `"mute": ["finished"]`). `POST /push/test` sends a test
+notification and returns `{"sent": n, "problem": "..."}` explaining what is missing when nothing arrived.

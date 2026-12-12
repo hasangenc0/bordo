@@ -35,6 +35,12 @@ type SubAgents struct {
 	System func(profile string) string
 	// SaveReport stores a finished deep_research report as a file and returns its path; optional.
 	SaveReport func(ctx context.Context, name, content string) (string, error)
+	// Untrusted and Archive are passed on to every sub-agent loop (see Agent).
+	Untrusted func(name string) bool
+	Archive   func(ctx context.Context, kind, content string) (string, error)
+	// CheckURL reports whether a cited URL still resolves: alive, dead, or unsure (blocked, rate
+	// limited). deep_research uses it to drop sources that do not exist. Optional.
+	CheckURL func(ctx context.Context, url string) URLState
 	// ContextTokens bounds a sub-agent's transcript.
 	ContextTokens int
 }
@@ -110,6 +116,13 @@ func (s *SubAgents) run(ctx context.Context, p map[string]any) (any, error) {
 			}
 		}
 	}
+	exec := s.Exec
+	if exec == nil {
+		exec = execFrom(ctx) // the running loop's executor, with its approvals
+	}
+	if exec == nil {
+		return nil, errors.New("sub-agents are not available: no tool executor")
+	}
 	parent := EventsFrom(ctx)
 	desc, _ := p["description"].(string)
 	a := &Agent{
@@ -121,8 +134,10 @@ func (s *SubAgents) run(ctx context.Context, p map[string]any) (any, error) {
 			if !ok(c.Name) {
 				return nil, fmt.Errorf("tool %q is not available to this sub-agent", c.Name)
 			}
-			return s.Exec(ctx, c)
+			return exec(ctx, c)
 		},
+		Untrusted:     s.Untrusted,
+		Archive:       s.Archive,
 		MaxSteps:      maxSubagentSteps,
 		ContextTokens: s.ContextTokens,
 		Events: Events{ToolCall: func(c ToolCall) {
@@ -160,3 +175,12 @@ func lastAssistantText(msgs []Message) string {
 	}
 	return ""
 }
+
+// URLState is the outcome of checking a cited link.
+type URLState int
+
+const (
+	URLAlive URLState = iota
+	URLUnsure
+	URLDead
+)

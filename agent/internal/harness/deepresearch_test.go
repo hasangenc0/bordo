@@ -1,6 +1,9 @@
 package harness
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 func TestCollectFindingsDropsUncitable(t *testing.T) {
 	in := []string{"FINDING: A is 1\nSOURCE: https://x.io/a\nQUOTE: A is 1\nFINDING: B is 2\nQUOTE: no url\nGAPS: C unknown"}
@@ -23,5 +26,25 @@ func TestReportName(t *testing.T) {
 	}
 	if reportName("???") != "report.md" {
 		t.Fatal("empty fallback")
+	}
+}
+
+func TestDropDeadLinksKeepsUnsure(t *testing.T) {
+	s := &SubAgents{CheckURL: func(_ context.Context, u string) URLState {
+		switch u {
+		case "https://dead.example/a":
+			return URLDead
+		case "https://blocked.example/b":
+			return URLUnsure
+		}
+		return URLAlive
+	}}
+	found := []finding{{"a", "https://dead.example/a", "q"}, {"b", "https://blocked.example/b", "q"}, {"c", "https://ok.example/c", "q"}, {"d", "https://dead.example/a", "q"}}
+	kept, dropped := s.dropDeadLinks(context.Background(), found)
+	if len(kept) != 2 || kept[0].URL != "https://blocked.example/b" || kept[1].URL != "https://ok.example/c" {
+		t.Fatalf("kept %+v", kept)
+	}
+	if len(dropped) != 1 || dropped[0] != "https://dead.example/a" {
+		t.Fatalf("dropped %v", dropped)
 	}
 }

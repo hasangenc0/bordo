@@ -92,12 +92,20 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
+		if req.ClientID != "" && s.accepted.has(req.ClientID) {
+			_ = sendFrame(WSFrame{Type: "ack", ClientID: req.ClientID}) // a resend of a message we already have
+			continue
+		}
 		r2, ctx, ok := s.runs.begin(runKey)
 		if !ok {
 			_ = sendFrame(WSFrame{Type: "error", Content: "The agent is still working on the previous message in this chat. Wait for it, or press stop."})
 			continue
 		}
 
+		if req.ClientID != "" {
+			s.accepted.add(req.ClientID)
+			_ = sendFrame(WSFrame{Type: "ack", ClientID: req.ClientID})
+		}
 		userContent := req.Content
 		session.AddMessage("user", userContent)
 
@@ -192,6 +200,8 @@ func (s *Server) runTurn(ctx context.Context, r *run, chatID, runKey string, ses
 	}
 
 	var fullReply string
+	var total usageTotal
+	defer func() { total.log(s.logger, chatID, time.Since(r.started)) }()
 	events := harness.Events{
 		Text: func(text string) {
 			r.emit(WSFrame{Type: "message", Role: "assistant", Content: text})
@@ -204,6 +214,7 @@ func (s *Server) runTurn(ctx context.Context, r *run, chatID, runKey string, ses
 			r.emit(WSFrame{Type: "tool_call", ToolName: c.Name, Input: c.Input})
 		},
 		Usage: func(u harness.Usage) {
+			total.add(u)
 			s.logger.Debug("model usage", "chat", chatID, "in", u.InputTokens, "out", u.OutputTokens, "cache_read", u.CacheReadTokens, "cache_write", u.CacheWriteTokens)
 		},
 		Compacted: func(note string) { s.logger.Info("context compacted", "chat", chatID, "note", note) },
@@ -233,6 +244,7 @@ func (s *Server) runTurn(ctx context.Context, r *run, chatID, runKey string, ses
 	case loopErr != nil:
 		s.logger.Error("agent loop error", "error", loopErr)
 		r.emit(WSFrame{Type: "error", Content: "model error: " + loopErr.Error()})
+		s.notifyFailed(r, chatID, loopErr)
 		if fullReply != "" || len(added) > 0 {
 			note := "(interrupted by a model error; the user may ask to continue)"
 			if fullReply != "" {

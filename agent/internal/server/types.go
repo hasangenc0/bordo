@@ -6,6 +6,10 @@ type ChatMessage struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
 	Token   string `json:"token,omitempty"`
+	// ClientID is chosen by the app for each message it sends. The agent answers with an "ack" frame
+	// once the message is accepted, and ignores a repeat of an id it has already accepted, so the app
+	// can resend after a dropped connection without running the request twice.
+	ClientID string `json:"client_id,omitempty"`
 }
 
 // WSFrame is an outbound WebSocket frame from the agent.
@@ -18,6 +22,7 @@ type WSFrame struct {
 	Messages any            `json:"messages,omitempty"`  // type=history
 	Data     any            `json:"data,omitempty"`      // type=tool_result
 	Error    string         `json:"error,omitempty"`     // type=tool_result on failure
+	ClientID string         `json:"client_id,omitempty"` // type=ack: the message that was accepted
 }
 
 // MCPRequest is a tool call posted to /mcp.

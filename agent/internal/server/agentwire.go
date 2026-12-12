@@ -79,6 +79,12 @@ func (s *Server) newProvider(model string) (harness.Provider, string) {
 // one), otherwise the main model.
 func (s *Server) subagentProvider() harness.Provider {
 	p, _ := s.newProvider(os.Getenv("BORDO_SUBAGENT_MODEL"))
+	// Sub-agents search and read; they can run at lower effort than the main loop.
+	if a, ok := p.(*harness.Anthropic); ok {
+		if e := os.Getenv("BORDO_SUBAGENT_EFFORT"); e != "" {
+			return a.WithEffort(e)
+		}
+	}
 	return p
 }
 
@@ -175,6 +181,7 @@ func (s *Server) registerHarnessTools() {
 	s.memory = harness.NewMemory(s.home)
 
 	work := tools.NewWorkTools(os.Getenv("BORDO_SANDBOX_URL"), "")
+	s.work = work
 	for _, t := range work.Tools(nil) {
 		s.tools.Register(t)
 	}
@@ -198,6 +205,9 @@ func (s *Server) registerHarnessTools() {
 		},
 		ContextTokens: s.contextTokens(),
 		SaveReport:    work.WriteFile,
+		Untrusted:     untrustedTool,
+		Archive:       s.archiveToWorkspace,
+		CheckURL:      s.checkURL,
 	}
 	sub.System = func(profile string) string {
 		return harness.SystemPrompt(harness.PromptInfo{Now: time.Now(), Profile: profile})
@@ -246,13 +256,29 @@ func (s *Server) execTool(r *run) harness.ExecFunc {
 		if tool == nil {
 			return nil, fmt.Errorf("unknown tool: %s", name)
 		}
-		if tool.ApprovalSummary != nil {
-			if aerr := s.requestApproval(ctx, name, actionKindFromTool(name), tool.ApprovalSummary(input), input, func(ev ActionEvent) { r.emit(ev) }); aerr != nil {
+		tainted := r.tainted.Load()
+		approvalText := ""
+		switch {
+		case tool.ApprovalSummary != nil:
+			approvalText = tool.ApprovalSummary(input)
+		case tainted && needsTaintApproval(tool):
+			approvalText = summarizeCall(name, input)
+		}
+		gated := approvalText != ""
+		if gated {
+			if tainted {
+				approvalText += "\n⚠ " + taintNote
+			}
+			s.notifyApproval(r, approvalText)
+			if aerr := s.requestApproval(ctx, name, actionKindFromTool(name), approvalText, input, func(ev ActionEvent) { r.emit(ev) }); aerr != nil {
 				r.emit(WSFrame{Type: "tool_result", ToolName: name, Error: aerr.Error()})
 				return nil, aerr
 			}
 		}
 		result, err := tool.Call(ctx, input)
+		if err == nil && untrustedTool(name) {
+			r.tainted.Store(true)
+		}
 		trf := WSFrame{Type: "tool_result", ToolName: name}
 		if err != nil {
 			trf.Error = err.Error()
@@ -267,7 +293,7 @@ func (s *Server) execTool(r *run) harness.ExecFunc {
 			trf.Data = result
 		}
 		r.emit(trf)
-		if tool.ApprovalSummary != nil {
+		if gated {
 			return result, err // its approval card already showed the outcome
 		}
 		r.emit(ActionEvent{
@@ -293,8 +319,11 @@ func (s *Server) buildAgent(r *run, prov harness.Provider, events harness.Events
 		Exec:     s.execTool(r),
 		Sequential: func(name string) bool {
 			t := s.findTool(name)
-			return t != nil && t.ApprovalSummary != nil
+			return t != nil && (t.ApprovalSummary != nil || (r.tainted.Load() && needsTaintApproval(t)))
 		},
+		Untrusted:     untrustedTool,
+		Archive:       s.archiveToWorkspace,
+		TokenBudget:   runTokenBudget(),
 		Events:        events,
 		ContextTokens: s.contextTokens(),
 	}

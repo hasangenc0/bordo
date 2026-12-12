@@ -18,7 +18,7 @@ const (
 	deepResearchLimit = "a few minutes"
 )
 
-const planPrompt = `You plan web research. Given a question, break it into 3 to 8 independent sub-questions that together settle it. Each must be answerable by searching the web on its own, with no reference to the others. Return ONLY a JSON array of strings.`
+const planPrompt = `You plan web research. Given a question, break it into independent sub-questions that together settle it: 2 or 3 for a simple comparison or lookup, 4 to 6 for a typical question, up to 8 only for a broad survey. Each must be answerable by searching the web on its own, with no reference to the others. Return ONLY a JSON array of strings.`
 
 const workerBrief = `Research this sub-question using web_search and http_fetch. Read the best sources, not just snippets.
 
@@ -35,7 +35,7 @@ Repeat for each fact (at most 10). Finish with "GAPS: <what you could not find>"
 
 const writePrompt = `You write a research report from findings gathered by other agents. Rules:
 - Use ONLY the findings below. Every factual sentence ends with a citation like [3] that points to the numbered source list.
-- Lead with the answer, then the evidence, then what is uncertain or missing. Say where sources disagree.
+- Lead with the answer, then the evidence, then a "Gaps" section: what the findings do not cover and where sources disagree. If the findings cannot answer the question, say "Insufficient evidence" and what is missing, instead of guessing.
 - Do not add facts from memory. If the findings do not cover something, say so.
 - Do not write the source list; it is appended for you.`
 
@@ -116,6 +116,14 @@ func (s *SubAgents) deepResearch(ctx context.Context, p map[string]any) (any, er
 	}
 
 	found, gaps := collectFindings(results)
+	if s.CheckURL != nil && len(found) > 0 {
+		progress("checking links")
+		var dropped []string
+		found, dropped = s.dropDeadLinks(ctx, found)
+		for _, u := range dropped {
+			gaps = append(gaps, "a source that could not be opened was left out: "+u)
+		}
+	}
 	if len(found) == 0 {
 		return "No usable sources were found. Gaps reported:\n" + strings.Join(gaps, "\n"), nil
 	}
@@ -245,4 +253,49 @@ func numberSources(found []finding) (sources []string, evidence string) {
 		}
 	}
 	return sources, b.String()
+}
+
+// dropDeadLinks removes findings whose URL no longer resolves, so the report never cites a page that
+// does not exist. Links that are merely blocked or rate-limited stay: that proves nothing about them.
+func (s *SubAgents) dropDeadLinks(ctx context.Context, found []finding) ([]finding, []string) {
+	state := map[string]URLState{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 6)
+	for _, f := range found {
+		mu.Lock()
+		_, seen := state[f.URL]
+		if !seen {
+			state[f.URL] = URLUnsure
+		}
+		mu.Unlock()
+		if seen {
+			continue
+		}
+		wg.Add(1)
+		go func(u string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			st := s.CheckURL(ctx, u)
+			mu.Lock()
+			state[u] = st
+			mu.Unlock()
+		}(f.URL)
+	}
+	wg.Wait()
+	var kept []finding
+	var dropped []string
+	seenDrop := map[string]bool{}
+	for _, f := range found {
+		if state[f.URL] == URLDead {
+			if !seenDrop[f.URL] {
+				seenDrop[f.URL] = true
+				dropped = append(dropped, f.URL)
+			}
+			continue
+		}
+		kept = append(kept, f)
+	}
+	return kept, dropped
 }

@@ -7,6 +7,7 @@ type ctxKey int
 const (
 	keyEvents ctxKey = iota
 	keyDepth
+	keyExec
 )
 
 // WithEvents attaches the run's events to ctx, so tools that start nested loops (sub-agents) can
@@ -29,4 +30,15 @@ func withDepth(ctx context.Context, d int) context.Context {
 func Depth(ctx context.Context) int {
 	d, _ := ctx.Value(keyDepth).(int)
 	return d
+}
+
+// withExec records the tool executor of the loop that is running, so sub-agents (started by a tool,
+// far from the code that built the loop) run their own tool calls through the same approvals.
+func withExec(ctx context.Context, e ExecFunc) context.Context {
+	return context.WithValue(ctx, keyExec, e)
+}
+
+func execFrom(ctx context.Context) ExecFunc {
+	e, _ := ctx.Value(keyExec).(ExecFunc)
+	return e
 }

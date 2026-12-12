@@ -17,6 +17,11 @@ type Tool struct {
 	// returned text is what the approval card shows. Tools that change shared state (merging a PR)
 	// set it; read-only and branch-local tools leave it nil.
 	ApprovalSummary func(params map[string]any) string
+
+	// AutoApproved marks a tool that changes things but was configured to run without asking (an MCP
+	// server or tool the owner put on the auto-approve list). The agent still asks for it once the chat
+	// has read untrusted content.
+	AutoApproved bool
 }
 
 func (t *Tool) Call(ctx context.Context, params map[string]any) (any, error) {

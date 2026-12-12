@@ -51,6 +51,7 @@ type Server struct {
 	cpClient *tools.CPClient
 	runs     *runs
 	push     *push.Notifier
+	accepted idSet // client message ids already taken, so a resend does not run twice
 
 	// The harness (ADR-0007): standing instructions, skills, MCP servers and sub-agents.
 	home      string
@@ -58,6 +59,7 @@ type Server struct {
 	memory    *harness.Memory
 	mcp       *mcpclient.Manager
 	subagents *harness.SubAgents
+	work      *tools.WorkTools
 
 	// Managed from the phone app (ADR-0009): MCP servers and their sign-in, and service operations.
 	integ *integrations
@@ -200,6 +202,7 @@ func Run(ctx context.Context, cfg Config) error {
 	// Approval shortcuts (proxy to control plane)
 	s.router.Get("/push/status", s.handlePushStatus)
 	s.router.Post("/push/register", s.handlePushRegister)
+	s.router.Post("/push/test", s.handlePushTest)
 	s.router.Delete("/push/register", s.handlePushUnregister)
 
 	s.router.Post("/approvals/{id}/approve", s.makeApprovalHandler("approve"))

@@ -47,6 +47,25 @@ type Device struct {
 	Token   string    `json:"token"`
 	Sandbox bool      `json:"sandbox"` // a development build: its tokens only work on Apple's sandbox host
 	Added   time.Time `json:"added"`
+	// Mute lists notification kinds this phone does not want: "finished", "approval", "failed".
+	Mute []string `json:"mute,omitempty"`
+}
+
+// Notification kinds.
+const (
+	KindFinished = "finished"
+	KindApproval = "approval"
+	KindFailed   = "failed"
+	KindTest     = "test" // never muted: it exists to check that notifications work
+)
+
+func (d Device) wants(kind string) bool {
+	for _, m := range d.Mute {
+		if m == kind {
+			return false
+		}
+	}
+	return true
 }
 
 // Notifier stores devices and sends notifications. The zero value is unusable; use New.
@@ -103,7 +122,7 @@ func parseKey(s string) (*ecdsa.PrivateKey, error) {
 }
 
 // Register remembers a device token. The newest maxDevices are kept.
-func (n *Notifier) Register(token string, sandbox bool) error {
+func (n *Notifier) Register(token string, sandbox bool, mute []string) error {
 	if !tokenRE.MatchString(token) {
 		return errors.New("invalid device token")
 	}
@@ -115,7 +134,7 @@ func (n *Notifier) Register(token string, sandbox bool) error {
 			kept = append(kept, d)
 		}
 	}
-	kept = append(kept, Device{Token: token, Sandbox: sandbox, Added: time.Now().UTC()})
+	kept = append(kept, Device{Token: token, Sandbox: sandbox, Added: time.Now().UTC(), Mute: cleanKinds(mute)})
 	if len(kept) > maxDevices {
 		kept = kept[len(kept)-maxDevices:]
 	}
@@ -185,12 +204,17 @@ func (n *Notifier) bearer() (string, error) {
 
 // Send notifies every registered device. Devices Apple says are gone are forgotten. It returns the
 // number delivered and the first error, if any.
-func (n *Notifier) Send(ctx context.Context, title, body, threadID string) (int, error) {
+func (n *Notifier) Send(ctx context.Context, kind, title, body, threadID string) (int, error) {
 	if !n.Enabled() {
 		return 0, nil
 	}
 	n.mu.Lock()
-	devs := append([]Device(nil), n.devices...)
+	var devs []Device
+	for _, d := range n.devices {
+		if d.wants(kind) {
+			devs = append(devs, d)
+		}
+	}
 	n.mu.Unlock()
 	if len(devs) == 0 {
 		return 0, nil
@@ -236,4 +260,14 @@ func (n *Notifier) Send(ctx context.Context, title, body, threadID string) (int,
 		}
 	}
 	return sent, first
+}
+
+func cleanKinds(in []string) []string {
+	var out []string
+	for _, k := range in {
+		if k == KindFinished || k == KindApproval || k == KindFailed {
+			out = append(out, k)
+		}
+	}
+	return out
 }

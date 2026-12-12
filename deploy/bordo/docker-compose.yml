@@ -74,6 +74,8 @@ services:
       - BORDO_ANTHROPIC_MODEL=${BORDO_ANTHROPIC_MODEL:-}
       - BORDO_SUBAGENT_MODEL=${BORDO_SUBAGENT_MODEL:-}
       - BORDO_LLM_EFFORT=${BORDO_LLM_EFFORT:-}
+      - BORDO_SUBAGENT_EFFORT=${BORDO_SUBAGENT_EFFORT:-}
+      - BORDO_RUN_TOKEN_BUDGET=${BORDO_RUN_TOKEN_BUDGET:-}
       # Phone notifications when a long run finishes (docs/guides/notifications.md). The .p8 key itself is in Infisical.
       - BORDO_APNS_KEY_ID=${BORDO_APNS_KEY_ID:-}
       - BORDO_APNS_TEAM_ID=${BORDO_APNS_TEAM_ID:-}
