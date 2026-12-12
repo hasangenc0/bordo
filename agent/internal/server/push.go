@@ -60,7 +60,7 @@ func (s *Server) notify(kind, title, body, thread string) {
 // notifyDone tells the owner's phone that a long run finished, when nobody is watching it.
 func (s *Server) notifyDone(r *run, chatID, reply string) {
 	r.mu.Lock()
-	skip := r.stopped || r.shutdown || time.Since(r.started) < notifyAfter
+	skip := r.stopped || r.shutdown || (r.scheduled == "" && time.Since(r.started) < notifyAfter)
 	r.mu.Unlock()
 	if skip || r.watched() {
 		return
@@ -68,18 +68,26 @@ func (s *Server) notifyDone(r *run, chatID, reply string) {
 	if strings.TrimSpace(reply) == "" {
 		reply = "Your request is done."
 	}
-	s.notify(push.KindFinished, "Bordo finished", reply, chatID)
+	title := "Bordo finished"
+	if r.scheduled != "" {
+		title = r.scheduled // a scheduled task reports every time, however short
+	}
+	s.notify(push.KindFinished, title, reply, chatID)
 }
 
 // notifyFailed tells the phone that a long run ended in an error.
 func (s *Server) notifyFailed(r *run, chatID string, err error) {
 	r.mu.Lock()
-	skip := r.stopped || r.shutdown || time.Since(r.started) < notifyAfter
+	skip := r.stopped || r.shutdown || (r.scheduled == "" && time.Since(r.started) < notifyAfter)
 	r.mu.Unlock()
 	if skip || r.watched() {
 		return
 	}
-	s.notify(push.KindFailed, "Bordo hit a problem", err.Error(), chatID)
+	title := "Bordo hit a problem"
+	if r.scheduled != "" {
+		title = r.scheduled + " failed"
+	}
+	s.notify(push.KindFailed, title, err.Error(), chatID)
 }
 
 // notifyApproval tells the phone that the agent is waiting for a decision, when the app is closed.

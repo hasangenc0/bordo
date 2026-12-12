@@ -15,6 +15,7 @@ import (
 	"github.com/hasangenc0/bordo/agent/internal/chatstore"
 	"github.com/hasangenc0/bordo/agent/internal/harness"
 	"github.com/hasangenc0/bordo/agent/internal/mcpclient"
+	"github.com/hasangenc0/bordo/agent/internal/schedule"
 	"github.com/hasangenc0/bordo/agent/internal/tools"
 )
 
@@ -25,6 +26,12 @@ func TestReadOnlyToolNamesExistAndNeverGateAnApproval(t *testing.T) {
 	s := &Server{tools: tools.NewBordoToolRegistry(nil), logger: newLogger("error")}
 	s.tools.Register(tools.WebSearchTool("", func() string { return "" }))
 	s.registerHarnessTools()
+	store, err := schedule.Open(filepath.Join(t.TempDir(), "s.json"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.sched = &schedulerState{store: store, running: map[string]bool{}}
+	s.registerScheduleTools()
 	for name := range readOnlyTools {
 		tool := s.tools.Get(name)
 		if tool == nil {

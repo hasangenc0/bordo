@@ -5,12 +5,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/hasangenc0/bordo/agent/internal/harness"
-	"strings"
-
 	"github.com/hasangenc0/bordo/agent/internal/tools"
 )
 

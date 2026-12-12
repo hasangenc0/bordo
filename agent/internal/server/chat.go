@@ -248,6 +248,7 @@ func (s *Server) runTurn(ctx context.Context, r *run, chatID, runKey string, ses
 	case loopErr != nil:
 		s.logger.Error("agent loop error", "error", loopErr)
 		r.emit(WSFrame{Type: "error", Content: "model error: " + loopErr.Error()})
+		r.failed.Store(true)
 		s.notifyFailed(r, chatID, loopErr)
 		if fullReply != "" || len(added) > 0 {
 			note := "(interrupted by a model error; the user may ask to continue)"

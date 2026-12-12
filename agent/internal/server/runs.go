@@ -40,6 +40,14 @@ type run struct {
 	// tainted is set once a tool returned content from outside (web, MCP). From then on, tools that
 	// change things need approval even when they would normally run on their own.
 	tainted atomic.Bool
+
+	// A scheduled run has no one watching: scheduled names the task, readOnly limits it to tools that
+	// cannot change anything, done closes when it ends and failed says whether it ended in an error.
+	scheduled string
+	readOnly  bool
+	done      chan struct{}
+	endOnce   sync.Once
+	failed    atomic.Bool
 }
 
 // emit records a frame for replay and delivers it to every attached client.
@@ -119,7 +127,7 @@ func (rs *runs) begin(key string) (*run, context.Context, bool) {
 		return nil, nil, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), turnTimeout)
-	r := &run{key: key, cancel: cancel, started: time.Now()}
+	r := &run{key: key, cancel: cancel, started: time.Now(), done: make(chan struct{})}
 	r.tainted.Store(rs.tainted[key])
 	rs.m[key] = r
 	return r, ctx, true
@@ -135,6 +143,7 @@ func (rs *runs) end(r *run) {
 	}
 	rs.mu.Unlock()
 	r.cancel()
+	r.endOnce.Do(func() { close(r.done) })
 }
 
 // stop cancels the chat's run at the user's request.

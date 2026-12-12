@@ -64,6 +64,7 @@ type Server struct {
 	// Managed from the phone app (ADR-0009): MCP servers and their sign-in, and service operations.
 	integ *integrations
 	ops   *ops
+	sched *schedulerState
 
 	// Lazy LLM-config refresh: the agent may start before 'bordo setup'
 	// stores the key, and the key can change later. These let handleChat
@@ -146,6 +147,7 @@ func Run(ctx context.Context, cfg Config) error {
 		s.integ = integ
 	}
 	s.ops = newOps(s)
+	s.initSchedules(ctx)
 	go s.mcp.Start(ctx)
 	defer s.mcp.Close()
 
@@ -186,6 +188,7 @@ func Run(ctx context.Context, cfg Config) error {
 		s.integ.routes(s.router)
 	}
 	s.ops.routes(s.router)
+	s.scheduleRoutes(s.router)
 	s.router.Get("/mcp/servers", s.handleMCPServers)
 	s.router.Post("/mcp/servers/reload", s.handleMCPReload)
 	s.router.Post("/mcp/tools/{name}", s.handleCallTool)

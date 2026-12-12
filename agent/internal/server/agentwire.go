@@ -27,7 +27,7 @@ const (
 // and they can run alongside other tools. MCP tools count as read-only only when the server marked
 // them so and no approval is required (see isReadOnly).
 var readOnlyTools = map[string]bool{
-	"ping": true, "skill": true, "todo_write": true, "deep_research": true, "web_search": true, "http_fetch": true,
+	"ping": true, "skill": true, "schedule_list": true, "todo_write": true, "deep_research": true, "web_search": true, "http_fetch": true,
 	"read": true, "glob": true, "grep": true,
 	"template_list": true, "project_list": true, "project_get": true,
 	"build_list": true, "build_status": true, "build_logs": true,
@@ -257,6 +257,16 @@ func (s *Server) execTool(r *run) harness.ExecFunc {
 		if tool == nil {
 			return nil, fmt.Errorf("unknown tool: %s", name)
 		}
+		if r.scheduled != "" && strings.HasPrefix(name, "schedule_") && name != "schedule_list" {
+			err := fmt.Errorf("%s is not allowed inside a scheduled task: a task cannot change schedules", name)
+			r.emit(WSFrame{Type: "tool_result", ToolName: name, Error: err.Error()})
+			return nil, err
+		}
+		if r.readOnly && !isReadOnly(tool) {
+			err := fmt.Errorf("%s is not allowed: this scheduled task is read-only", name)
+			r.emit(WSFrame{Type: "tool_result", ToolName: name, Error: err.Error()})
+			return nil, err
+		}
 		tainted := r.tainted.Load()
 		approvalText := ""
 		switch {
@@ -312,6 +322,9 @@ func (s *Server) execTool(r *run) harness.ExecFunc {
 // buildAgent assembles the loop for one run.
 func (s *Server) buildAgent(r *run, prov harness.Provider, events harness.Events) *harness.Agent {
 	core, deferred := s.toolDefs()
+	if r.readOnly {
+		core, deferred = s.onlyReadOnly(core), s.onlyReadOnly(deferred)
+	}
 	return &harness.Agent{
 		Provider: prov,
 		System:   s.systemPrompt,
@@ -328,4 +341,15 @@ func (s *Server) buildAgent(r *run, prov harness.Provider, events harness.Events
 		Events:        events,
 		ContextTokens: s.contextTokens(),
 	}
+}
+
+// onlyReadOnly keeps the tools that cannot change anything.
+func (s *Server) onlyReadOnly(defs []harness.ToolDef) []harness.ToolDef {
+	var out []harness.ToolDef
+	for _, d := range defs {
+		if t := s.findTool(d.Name); t != nil && isReadOnly(t) {
+			out = append(out, d)
+		}
+	}
+	return out
 }

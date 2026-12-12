@@ -10,6 +10,7 @@ Live = the real model (DeepSeek) against mock services (these measure behaviour 
 | Chat storage and REST | create/list/get/rename/delete, 404s, truncate and fork validation, 409 while running, history on reconnect, survives restart, chats isolated | chats | smoke |
 | Auth | no/wrong/query/bearer token, every route needs it, /healthz open | protocol (auth), api | smoke |
 | API contract | tool inventory, unknown tool 404, proxy to the control plane, control plane down, approval routes, push endpoints without APNs, 404/405 | api | smoke |
+| Scheduled tasks | REST CRUD and validation, auth, run-now creates a chat with the result, read-only by default, writes tasks (deploys run, deletes ask, web read gates deploys), no self-scheduling, overlap refused, failures switch a task off, survives restart, chat tools ask first | schedules | smoke |
 | Run limits | repeat guard, token budget, stop | limits | smoke |
 | Trust model (deterministic) | deploy after a web read needs approval (approve runs, reject does not), taint is per chat and carries to later turns, `remember` gated and only written when approved, untrusted output labelled for the model, safety rules in the system prompt | agent | smoke |
 | Loop robustness | tool error fed back, unknown tool, malformed arguments, parallel tool calls, huge output under a tiny context, model endpoint down | agent | smoke |
