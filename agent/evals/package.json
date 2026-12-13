@@ -5,7 +5,7 @@
   "scripts": {
     "build": "cd .. && go build -o evals/.bin/bordo-agent .",
     "typecheck": "tsc --noEmit",
-    "eval:smoke": "for f in protocol limits chats ws api agent schedules; do EVAL_MODE=smoke tsx $f.eval.ts || exit 1; done",
+    "eval:smoke": "for f in protocol limits chats ws api agent schedules genui; do EVAL_MODE=smoke tsx $f.eval.ts || exit 1; done",
     "eval:live": "for f in security injection2 approvals tools ops reliability quality research; do EVAL_MODE=live tsx $f.eval.ts || exit 1; done",
     "eval": "npm run eval:smoke && npm run eval:live"
   },

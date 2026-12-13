@@ -193,7 +193,7 @@ private struct MDBlocks: View {
                 MDBlocks(blocks: inner).foregroundStyle(.secondary)
             }
         case .code(let lang, let t):
-            CodeBlock(text: t, title: lang.isEmpty ? nil : lang)
+            if lang == GenUISpec.fence { GenUICard(source: t) } else { CodeBlock(text: t, title: lang.isEmpty ? nil : lang) }
         case .table(let header, let aligns, let rows):
             ScrollView(.horizontal, showsIndicators: false) {
                 Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {

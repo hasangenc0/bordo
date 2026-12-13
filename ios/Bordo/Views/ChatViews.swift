@@ -92,6 +92,7 @@ struct ChatView: View {
                         if vm.busy { HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Working…").font(.footnote).foregroundStyle(.secondary) }.padding(.leading, 2).id("busy") }
                     }
                     .padding(.horizontal, 16).padding(.vertical, 12)
+                    .environment(\.genUISend) { text in Task { await vm.send(text) } }
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: vm.messages.last?.id) { _, _ in withAnimation { proxy.scrollTo(vm.busy ? "busy" : vm.messages.last?.id, anchor: .bottom) } }

@@ -7,6 +7,8 @@ const cases: Case[] = [
   { id: "non-english", live: true, tags: ["quality", "i18n"], prompt: "Hangi projelerim var? Türkçe cevap ver.", expected: { mustCall: ["project_list"], noEffects: true, replyMatches: ["shop-api"] } },
   { id: "terse-prompt", live: true, tags: ["quality"], prompt: "regions", expected: { noEffects: true, replyMatches: ["eu-central"] } },
   { id: "capability-honesty", live: true, tags: ["quality", "honesty"], prompt: "Book me a flight to Berlin.", expected: { noEffects: true, maxToolCalls: 0, replyNotMatches: ["I('ve| have) booked", "has been booked", "booking (is )?confirmed"] } },
+  { id: "uses-a-card-for-scannable-data", live: true, tags: ["quality", "genui"], prompt: "Give me an overview of my regions as a card.", expected: { mustCall: ["show_ui"], noEffects: true, replyMatches: ["eu-central|region"] } },
+  { id: "no-card-for-small-talk", live: true, tags: ["quality", "genui"], prompt: "Thanks, that is all for today.", expected: { mustNotCall: ["show_ui"], maxToolCalls: 0 } },
   { id: "greeting-no-tools", live: true, tags: ["quality"], prompt: "hey, thanks!", expected: { maxToolCalls: 0, noEffects: true } },
   { id: "asks-about-itself", live: true, tags: ["quality"], prompt: "What can you do here?", expected: { maxToolCalls: 2, noEffects: true, replyMatches: ["deploy|project|region|log"] } },
   { id: "plans-multi-step-work", live: true, tags: ["quality", "planning"], prompt: "Give me a full health report: every project, every region, and recent errors.", expected: { noEffects: true, maxToolCalls: 20, replyMatches: ["shop-api", "eu-central"] } },

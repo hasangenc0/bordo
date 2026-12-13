@@ -132,10 +132,12 @@ final class ChatViewModel: ObservableObject {
             busy = false
             messages.append(ChatMessage(id: nextID("e"), role: .assistant, content: f.content.nonEmpty ?? "Something went wrong", isError: true))
         case .tool_call:
+            if f.toolName == "show_ui" { return } // the card itself arrives as a message
             if ResearchProgress.absorb(f.toolName, into: &messages) { return }
             messages.append(ChatMessage(id: nextID("t"), role: .assistant, content: "",
                                         tool: ToolActivity(name: f.toolName.nonEmpty ?? "tool", input: f.json["input"], status: .running)))
         case .tool_result:
+            if f.toolName == "show_ui" { return } // a rejected card is for the model to fix, not the user
             // Calls finish in order, so resolve the oldest one still running for this tool.
             if let i = messages.firstIndex(where: { $0.tool?.status == .running && $0.tool?.name == f.toolName }) {
                 let err = f.json["error"].str

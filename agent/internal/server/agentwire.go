@@ -27,7 +27,7 @@ const (
 // and they can run alongside other tools. MCP tools count as read-only only when the server marked
 // them so and no approval is required (see isReadOnly).
 var readOnlyTools = map[string]bool{
-	"ping": true, "skill": true, "schedule_list": true, "todo_write": true, "deep_research": true, "web_search": true, "http_fetch": true,
+	"ping": true, "skill": true, "schedule_list": true, "show_ui": true, "todo_write": true, "deep_research": true, "web_search": true, "http_fetch": true,
 	"read": true, "glob": true, "grep": true,
 	"template_list": true, "project_list": true, "project_get": true,
 	"build_list": true, "build_status": true, "build_logs": true,
@@ -189,6 +189,7 @@ func (s *Server) registerHarnessTools() {
 	s.tools.Register(s.skills.Tool())
 	s.tools.Register(harness.TodoTool())
 	s.tools.Register(s.memory.Tool())
+	s.tools.Register(showUITool())
 
 	sub := &harness.SubAgents{
 		Provider: s.subagentProvider,
@@ -333,7 +334,7 @@ func (s *Server) buildAgent(r *run, prov harness.Provider, events harness.Events
 		Exec:     s.execTool(r),
 		Sequential: func(name string) bool {
 			t := s.findTool(name)
-			return t != nil && (t.ApprovalSummary != nil || (r.tainted.Load() && needsTaintApproval(t)))
+			return t != nil && (name == "show_ui" || t.ApprovalSummary != nil || (r.tainted.Load() && needsTaintApproval(t)))
 		},
 		Untrusted:     untrustedTool,
 		Archive:       s.archiveToWorkspace,
