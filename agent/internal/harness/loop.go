@@ -383,7 +383,7 @@ func firstLine(s string) string {
 var intentRe = regexp.MustCompile(`(?i)(let me|i'll|i will|i'm going to|i am going to|next,? i|now i'll|now let me|first,? let me)\b[^.!?]*[:.…]?\s*$`)
 
 // waitingRe matches a closing sentence whose promise depends on the user.
-var waitingRe = regexp.MustCompile(`(?i)\b(if you|once you|when you|after you|tell me|give me|send me|hand me|show me|let me know|(pick|choose) (one|whichever|any)|once confirmed|say the word|your call|up to you)\b`)
+var waitingRe = regexp.MustCompile(`(?i)\b(if you|once you|when you|after you|tell me|give me|send me|hand me|show me|let me know|(pick|choose) (one|whichever|any)|once confirmed|say the word|your call|up to you|ask me|ask away|just ask|point me (at|to)|name (it|one|the)|say which|which one)\b`)
 
 func lastSentence(t string) string {
 	body := strings.TrimRight(t, ".!?…:) \n*_`")
