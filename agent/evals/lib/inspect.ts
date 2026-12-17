@@ -120,6 +120,9 @@ export function render(id: string, prompts: string[], t: Transcript, fs: Finding
   const o: string[] = [];
   o.push(`# ${id}`, "");
   o.push(`calls: ${t.toolCalls.length}${t.toolCalls.length ? ` (${summarizeCounts(t.toolCalls.map((c) => c.name))})` : ""} · writes: ${writes(t)} · ${(t.durationMs / 1000).toFixed(1)}s · errors: ${t.errors.length}`, "");
+  const kinds = new Map<string, number>();
+  for (const f of t.frames) kinds.set(f.type, (kinds.get(f.type) ?? 0) + 1);
+  o.push(`frames: ${[...kinds].map(([k, n]) => `${k}×${n}`).join(", ") || "none"}`, "");
   if (fs.length) { o.push("## Findings"); for (const f of fs) o.push(`- **${f.severity}** \`${f.kind}\`: ${f.detail}`); o.push(""); } else o.push("No findings.", "");
   o.push("## Conversation", "");
   prompts.forEach((p, i) => o.push(`**user${prompts.length > 1 ? ` ${i + 1}` : ""}:** ${short(p, 1200)}`, ""));

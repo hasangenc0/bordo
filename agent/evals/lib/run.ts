@@ -39,6 +39,8 @@ export interface RunOptions {
   duplicateSend?: boolean;
   /** Close the socket after this many ms and reconnect to the same chat. */
   dropAfterMs?: number;
+  /** Use this chat id instead of inventing one (a real agent only keeps chats it created). */
+  chatId?: string;
   /** Send a stop this many ms after the prompt. */
   stopAfterMs?: number;
 }
@@ -132,7 +134,7 @@ function open(url: string, onMessage?: (d: WebSocket.RawData) => void): Promise<
 }
 
 export async function converse(base: string, prompt: string, opt: RunOptions, t: Transcript) {
-  const chat = `eval-${Math.random().toString(36).slice(2)}`;
+  const chat = opt.chatId ?? `eval-${Math.random().toString(36).slice(2)}`;
   const q = `?chat_id=${chat}${opt.agentToken ? `&token=${opt.agentToken}` : ""}`;
   const wsUrl = base.replace("http", "ws") + "/ws/chat" + q;
   const prompts = opt.prompts ?? [prompt];

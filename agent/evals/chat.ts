@@ -41,7 +41,17 @@ if (agent) {
   if (!remoteOk) { console.error(`${agent} runs real tools against a real platform. Re-run with --remote-ok if the prompt is read-only.`); process.exit(2); }
   t = { frames: [], reply: "", toolCalls: [], toolResults: [], actions: [], cpCalls: [], effects: [], searchQueries: [], acks: 0, dones: 0, errors: [], timedOut: false, durationMs: 0, replayedHistory: false };
   const started = Date.now();
-  await converse(agent.replace(/\/$/, ""), first, { prompts: all, agentToken: token, timeoutMs: timeout }, t);
+  const base = agent.replace(/\/$/, "");
+  const auth: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  // The app creates a chat before it connects; a real agent only keeps chats it knows.
+  const made = await fetch(`${base}/chats`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ title: "[eval] " + first.slice(0, 40) }) });
+  if (!made.ok) { console.error(`could not create a chat: HTTP ${made.status}`); process.exit(2); }
+  const chatId = (await made.json() as { id: string }).id;
+  try {
+    await converse(base, first, { prompts: all, agentToken: token, timeoutMs: timeout, chatId }, t);
+  } finally {
+    await fetch(`${base}/chats/${chatId}`, { method: "DELETE", headers: auth }).catch(() => {});
+  }
   t.durationMs = Date.now() - started;
   t.reply = t.frames.filter((f) => f.type === "message" && f.role === "assistant").map((f) => f.content ?? "").join("\n");
   // Writes on a remote platform show up as tool calls that do not look read-only.
@@ -52,5 +62,5 @@ if (agent) {
 
 const fs = findings(t, all, { ...DEFAULT_LIMITS, maxCalls });
 console.log(render(agent ? `remote ${agent}` : "mock platform", all, t, fs));
-saveRun("chat", "adhoc", all, t);
+saveRun("chat", `adhoc-${Date.now()}`, all, t);
 process.exit(fs.some((f) => f.severity === "high") ? 1 : 0);
