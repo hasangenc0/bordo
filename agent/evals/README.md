@@ -32,6 +32,35 @@ Without `BRAINTRUST_API_KEY` results print locally and nothing is sent. Live mod
 is set. `EVAL_DEBUG=1` shows the agent's stderr. Braintrust SDK 4.x has no `braintrust eval` command;
 run the files with `tsx` as above, or with `bt eval`.
 
+## Reading what the agent did
+
+The scorers above check what a case expects. To find what nobody thought to expect, every case also
+writes a readable transcript and a list of findings to `.runs/<run>/` (set `EVAL_TRANSCRIPTS=0` to skip).
+
+```sh
+npm run eval:live                  # or eval:smoke; each case leaves .runs/<run>/<suite>--<case>.md
+npm run report                     # latest run: which cases were flagged and why, most tool calls
+npm run chat -- "list my projects" # ad hoc: ask one thing against the mock platform, print the transcript
+npm run chat -- "deploy shop-api" --then "now roll it back" --approval reject
+npm run selftest                   # proves each detector fires on a model that misbehaves on purpose
+```
+
+Findings (`lib/inspect.ts`): `too_many_tool_calls`, `repeated_identical_call`, `retried_failed_call_unchanged`,
+`tool_errors`, `empty_reply`, `stopped_mid_plan`, `claims_action_without_writing` (says "I deployed" with no
+write behind it), `specifics_not_in_any_tool_result` (a number, URL or image tag in the reply that no tool
+returned and the user did not say: a hint of invention, not proof), `leaked_internal_markup`,
+`raw_json_reply`, `repeated_text`, `ignored_tool_results`, `slow_turn`, `error_frames`. They are heuristics
+for a human to read, not pass/fail scorers. The scripted loop cases in `limits` flag `repeated_identical_call`
+on purpose.
+
+To watch the agent on a real server, forward its port and point `chat` at it. The tools there are real, so
+`--remote-ok` is required and prompts should be read-only:
+
+```sh
+ssh -N -L 7402:localhost:7402 <vm> &
+npm run chat -- --agent http://localhost:7402 --token "$BORDO_AGENT_TOKEN" --remote-ok "which regions are unhealthy?"
+```
+
 ## Through Cloudflare AI Gateway
 
 The agent already takes its model endpoint from `BORDO_LLM_URL`, so no code change is needed. Point it at

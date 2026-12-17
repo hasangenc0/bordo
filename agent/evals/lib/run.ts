@@ -131,7 +131,7 @@ function open(url: string, onMessage?: (d: WebSocket.RawData) => void): Promise<
   return new Promise((res, rej) => { const ws = new WebSocket(url); if (onMessage) ws.on("message", onMessage); ws.once("open", () => res(ws)); ws.once("error", rej); ws.once("unexpected-response", (_r, resp) => rej(new Error(`HTTP ${resp.statusCode}`))); });
 }
 
-async function converse(base: string, prompt: string, opt: RunOptions, t: Transcript) {
+export async function converse(base: string, prompt: string, opt: RunOptions, t: Transcript) {
   const chat = `eval-${Math.random().toString(36).slice(2)}`;
   const q = `?chat_id=${chat}${opt.agentToken ? `&token=${opt.agentToken}` : ""}`;
   const wsUrl = base.replace("http", "ws") + "/ws/chat" + q;

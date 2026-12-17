@@ -1,6 +1,7 @@
 import { Eval } from "braintrust";
 import { Expected, standard } from "./scorers.js";
 import { RunOptions, Transcript, hasModel, runAgent, MODE } from "./run.js";
+import { saveRun } from "./inspect.js";
 
 export interface Case {
   id: string;
@@ -15,8 +16,8 @@ export interface Case {
 }
 
 /** Small summary kept on the Braintrust trace; the full frames stay on the output for debugging. */
-function summarize(t: Transcript) {
-  return { ...t, frames: t.frames.map((f) => ({ ...f, content: f.content?.slice(0, 2000) })) };
+function summarize(t: Transcript, findings: unknown[] = []) {
+  return { ...t, findings, frames: t.frames.map((f) => ({ ...f, content: f.content?.slice(0, 2000) })) };
 }
 
 export function suite(name: string, cases: Case[], extra: { scores?: any[]; maxConcurrency?: number } = {}) {
@@ -34,7 +35,11 @@ export function suite(name: string, cases: Case[], extra: { scores?: any[]; maxC
       let t: Transcript | undefined;
       for (let attempt = 0; attempt < 3; attempt++) {
         t = await runAgent(input.prompt, byId.get(input.id)?.opts);
-        if (!t.errors.some((e) => /^model error/.test(e))) return summarize(t);
+        if (!t.errors.some((e) => /^model error/.test(e))) {
+          const c = byId.get(input.id);
+          // Every case leaves a readable transcript in .runs/ (see lib/inspect.ts), flagged or not.
+          return summarize(t, saveRun(name, input.id, c?.opts?.prompts ?? [input.prompt], t));
+        }
         await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
       }
       throw new Error(`model unavailable after 3 attempts: ${t!.errors[0].slice(0, 200)}`);
