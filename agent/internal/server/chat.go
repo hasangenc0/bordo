@@ -222,6 +222,13 @@ func (s *Server) runTurn(ctx context.Context, r *run, chatID, runKey string, ses
 			s.logger.Debug("model usage", "chat", chatID, "in", u.InputTokens, "out", u.OutputTokens, "cache_read", u.CacheReadTokens, "cache_write", u.CacheWriteTokens)
 		},
 		Compacted: func(note string) { s.logger.Info("context compacted", "chat", chatID, "note", note) },
+		ModelWait: func(attempt int, waited time.Duration, err error) {
+			if err != nil {
+				s.logger.Warn("model call failed", "chat", chatID, "attempt", attempt, "after", waited.Round(time.Millisecond).String(), "error", err)
+				return
+			}
+			s.logger.Warn("model call still waiting", "chat", chatID, "attempt", attempt, "waited", waited.String())
+		},
 	}
 	ctx = harness.WithEvents(tools.ContextWithSession(ctx, workspaceID(chatID, runKey)), events)
 	added, loopErr := s.buildAgent(r, prov, events).Run(ctx, history)

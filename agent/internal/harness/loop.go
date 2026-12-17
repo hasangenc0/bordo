@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -33,6 +34,10 @@ type Events struct {
 	Usage func(Usage)
 	// Compacted fires when the transcript was shortened to fit the context window.
 	Compacted func(note string)
+	// ModelWait fires when a model call is slow or fails: once with a nil error when an attempt has
+	// been waiting for slowCall, and after every failed attempt with its error. A hung provider would
+	// otherwise be silent for as long as the retries take.
+	ModelWait func(attempt int, waited time.Duration, err error)
 }
 
 // ExecFunc runs one tool. It owns approvals and result streaming; the loop only needs the value.
