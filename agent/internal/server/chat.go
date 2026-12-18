@@ -281,7 +281,7 @@ func (s *Server) runTurn(ctx context.Context, r *run, chatID, runKey string, ses
 		persist(fullReply+note, append(added, harness.Message{Role: "assistant", Text: note}))
 	case loopErr != nil:
 		s.logger.Error("agent loop error", "error", loopErr)
-		r.emit(WSFrame{Type: "error", Content: "model error: " + loopErr.Error()})
+		r.emit(WSFrame{Type: "error", Content: modelErrorText(loopErr)})
 		r.failed.Store(true)
 		s.notifyFailed(r, chatID, loopErr)
 		if fullReply != "" || len(added) > 0 {
