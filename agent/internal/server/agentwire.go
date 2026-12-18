@@ -341,6 +341,7 @@ func (s *Server) buildAgent(r *run, prov harness.Provider, events harness.Events
 		TokenBudget:   runTokenBudget(),
 		Events:        events,
 		ContextTokens: s.contextTokens(),
+		MaxSteps:      maxSteps(),
 	}
 }
 
@@ -353,4 +354,15 @@ func (s *Server) onlyReadOnly(defs []harness.ToolDef) []harness.ToolDef {
 		}
 	}
 	return out
+}
+
+// maxSteps is how many model steps one turn may take before it stops and asks to continue. It is a
+// backstop: repeated identical calls, the turn timeout and the token budget end real runaways. A
+// long build (dozens of files, tests, a deploy) needs far more than a short chat does, and each
+// stop costs the user a manual "continue". BORDO_MAX_STEPS overrides it.
+func maxSteps() int {
+	if n, err := strconv.Atoi(os.Getenv("BORDO_MAX_STEPS")); err == nil && n > 0 {
+		return n
+	}
+	return 0 // the harness default
 }

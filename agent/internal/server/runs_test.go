@@ -279,3 +279,18 @@ func TestTruncateAndForkEndpoints(t *testing.T) {
 		t.Errorf("want 2 messages left, got %d", len(msgs))
 	}
 }
+
+func TestMaxStepsDefaultsToTheHarnessAndCanBeSet(t *testing.T) {
+	t.Setenv("BORDO_MAX_STEPS", "")
+	if maxSteps() != 0 {
+		t.Fatalf("unset should defer to the harness default, got %d", maxSteps())
+	}
+	t.Setenv("BORDO_MAX_STEPS", "25")
+	if maxSteps() != 25 {
+		t.Fatalf("got %d, want 25", maxSteps())
+	}
+	t.Setenv("BORDO_MAX_STEPS", "-3")
+	if maxSteps() != 0 {
+		t.Fatalf("a negative value is ignored, got %d", maxSteps())
+	}
+}

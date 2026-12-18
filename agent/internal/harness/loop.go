@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	defaultMaxSteps = 80
+	defaultMaxSteps = 400
 	// maxNudges bounds how often one turn is pushed to keep going after the model stopped early.
 	maxNudges = 3
 	// maxToolOutput caps one tool result in the transcript.
