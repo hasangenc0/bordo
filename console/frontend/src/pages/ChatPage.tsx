@@ -3,7 +3,7 @@ import { api, listRegions } from '../api'
 import { ChatPane } from '../components/ChatPane'
 import { StatusBadge } from '../components/StatusBadge'
 import { useFetch } from '../hooks/useFetch'
-import type { ChatSession, Message, Project } from '../types'
+import type { ChatSession, LiveTurn, Message, Project } from '../types'
 import { ArrowRight, X } from 'lucide-react'
 
 interface Props {
@@ -17,6 +17,7 @@ interface Props {
   onStop: () => void
   connected: boolean
   busy: boolean
+  live?: LiveTurn | null
   title?: string
 }
 
@@ -51,7 +52,7 @@ function FleetRail() {
   )
 }
 
-export function ChatPage({ chats, activeChatId, onSelect, onNew, onDelete, messages, onSend, onStop, connected, busy, title }: Props) {
+export function ChatPage({ chats, activeChatId, onSelect, onNew, onDelete, messages, onSend, onStop, connected, busy, live, title }: Props) {
   return (
     <div className="chat-page">
       <aside className="rail rail--left">
@@ -84,6 +85,7 @@ export function ChatPage({ chats, activeChatId, onSelect, onNew, onDelete, messa
           onStop={onStop}
           connected={connected}
           busy={busy}
+          live={live}
           chatId={activeChatId}
           title={title}
         />

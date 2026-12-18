@@ -203,3 +203,51 @@ func TestCommandsEndpointListsWhatTheAgentUnderstands(t *testing.T) {
 		t.Errorf("got %+v", out.Commands)
 	}
 }
+
+// While a turn works the app shows "↓ 33.1k tokens": a usage frame follows every model call.
+func TestUsageFramesStreamWhileATurnRuns(t *testing.T) {
+	h := newChatHarness(t)
+	close(h.release)
+	c := h.dial()
+	send(t, c, map[string]any{"type": "message", "content": "do it"})
+	fs := frames(t, c, "done")
+	n := 0
+	for _, f := range fs {
+		if f["type"] == "usage" {
+			n++
+			if u, _ := f["usage"].(map[string]any); u == nil || u["model_calls"] == nil {
+				t.Fatalf("usage frame without totals: %v", f)
+			}
+		}
+	}
+	if n != 2 { // one per model call: the tool request and the answer
+		t.Fatalf("got %d usage frames, want 2: %v", n, fs)
+	}
+}
+
+func TestUsageEndpointReportsStoredTurns(t *testing.T) {
+	h := newChatHarness(t)
+	close(h.release)
+	c := h.dial()
+	send(t, c, map[string]any{"type": "message", "content": "do it"})
+	frames(t, c, "done")
+	waitFor(t, "usage to be stored", func() bool { m := h.messages(); return len(m) == 2 && len(m[1].Usage) > 0 })
+	s := &Server{chats: h.chats}
+	rec := httptest.NewRecorder()
+	s.handleUsage(rec, httptest.NewRequest("GET", "/usage?days=7", nil))
+	var out struct {
+		PeriodDays int                     `json:"period_days"`
+		Days       []struct{ Date string } `json:"days"`
+		Total      struct {
+			Turns     int64 `json:"turns"`
+			ToolCalls int64 `json:"tool_calls"`
+		} `json:"total"`
+		Chats []struct{ ID string } `json:"chats"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("%v %s", err, rec.Body.String())
+	}
+	if out.PeriodDays != 7 || len(out.Days) != 1 || out.Total.Turns != 1 || out.Total.ToolCalls != 1 || len(out.Chats) != 1 || out.Chats[0].ID != "chat1" {
+		t.Fatalf("%s", rec.Body.String())
+	}
+}

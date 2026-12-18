@@ -2,9 +2,12 @@ package server
 
 import (
 	"log/slog"
+	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
+	"github.com/hasangenc0/bordo/agent/internal/chatstore"
 	"github.com/hasangenc0/bordo/agent/internal/harness"
 )
 
@@ -79,4 +82,28 @@ func (t *usageTotal) log(l *slog.Logger, chatID string, took time.Duration) {
 	}
 	l.Info("run usage", "chat", chatID, "model_calls", calls, "input", in, "output", out,
 		"cache_read", cr, "cache_write", cw, "cache_hit_rate", t.hitRate(), "seconds", int(took.Seconds()))
+}
+
+// handleUsage reports what the chats cost over the last N days (default 30), for the Observe screens.
+func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
+	days := 30
+	if n, err := strconv.Atoi(r.URL.Query().Get("days")); err == nil && n > 0 {
+		days = min(n, 365)
+	}
+	if s.chats == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"days": []any{}, "total": chatstore.UsageTotals{}, "chats": []any{}, "period_days": days})
+		return
+	}
+	perDay, total, top, err := s.chats.UsageByDay(r.Context(), days, 5)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if perDay == nil {
+		perDay = []chatstore.DayUsage{}
+	}
+	if top == nil {
+		top = []chatstore.ChatUsage{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"period_days": days, "days": perDay, "total": total, "chats": top})
 }

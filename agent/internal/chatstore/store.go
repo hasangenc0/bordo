@@ -330,3 +330,81 @@ func (s *Store) Fork(ctx context.Context, srcID, newID string, n int) (*ChatSess
 	}
 	return s.GetSession(ctx, newID)
 }
+
+// UsageTotals is what a set of assistant turns cost.
+type UsageTotals struct {
+	InputTokens      int64   `json:"input_tokens"`
+	OutputTokens     int64   `json:"output_tokens"`
+	CacheReadTokens  int64   `json:"cache_read_tokens"`
+	CacheWriteTokens int64   `json:"cache_write_tokens"`
+	ModelCalls       int64   `json:"model_calls"`
+	ToolCalls        int64   `json:"tool_calls"`
+	Turns            int64   `json:"turns"`
+	Seconds          float64 `json:"seconds"`
+}
+
+// DayUsage is one day's totals.
+type DayUsage struct {
+	Date string `json:"date"` // YYYY-MM-DD, UTC
+	UsageTotals
+}
+
+// ChatUsage is one chat's totals over the period.
+type ChatUsage struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	UsageTotals
+}
+
+const usageSums = `COUNT(*),
+	COALESCE(SUM(json_extract(m.usage_json,'$.input_tokens')),0), COALESCE(SUM(json_extract(m.usage_json,'$.output_tokens')),0),
+	COALESCE(SUM(json_extract(m.usage_json,'$.cache_read_tokens')),0), COALESCE(SUM(json_extract(m.usage_json,'$.cache_write_tokens')),0),
+	COALESCE(SUM(json_extract(m.usage_json,'$.model_calls')),0), COALESCE(SUM(json_extract(m.usage_json,'$.tool_calls')),0),
+	COALESCE(SUM(json_extract(m.usage_json,'$.seconds')),0)`
+
+func (u *UsageTotals) scan() []any {
+	return []any{&u.Turns, &u.InputTokens, &u.OutputTokens, &u.CacheReadTokens, &u.CacheWriteTokens, &u.ModelCalls, &u.ToolCalls, &u.Seconds}
+}
+
+// UsageByDay returns the cost of assistant turns over the last `days` days (oldest first, days with
+// no turns left out), the totals over the whole period, and the chats that cost the most.
+func (s *Store) UsageByDay(ctx context.Context, days, topChats int) (perDay []DayUsage, total UsageTotals, top []ChatUsage, err error) {
+	since := fmt.Sprintf("-%d days", days)
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT date(m.created_at) AS d, `+usageSums+` FROM chat_messages m
+		 WHERE m.usage_json != '' AND date(m.created_at) >= date('now', ?) GROUP BY d ORDER BY d`, since)
+	if err != nil {
+		return nil, total, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d DayUsage
+		if err := rows.Scan(append([]any{&d.Date}, d.scan()...)...); err != nil {
+			return nil, total, nil, err
+		}
+		perDay = append(perDay, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, total, nil, err
+	}
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT `+usageSums+` FROM chat_messages m WHERE m.usage_json != '' AND date(m.created_at) >= date('now', ?)`, since).Scan(total.scan()...); err != nil {
+		return nil, total, nil, err
+	}
+	crow, err := s.db.QueryContext(ctx,
+		`SELECT m.session_id, COALESCE(c.title, ''), `+usageSums+` FROM chat_messages m LEFT JOIN chat_sessions c ON c.id = m.session_id
+		 WHERE m.usage_json != '' AND date(m.created_at) >= date('now', ?) GROUP BY m.session_id
+		 ORDER BY SUM(json_extract(m.usage_json,'$.input_tokens') + json_extract(m.usage_json,'$.output_tokens')) DESC LIMIT ?`, since, topChats)
+	if err != nil {
+		return nil, total, nil, err
+	}
+	defer crow.Close()
+	for crow.Next() {
+		var c ChatUsage
+		if err := crow.Scan(append([]any{&c.ID, &c.Title}, c.scan()...)...); err != nil {
+			return nil, total, nil, err
+		}
+		top = append(top, c)
+	}
+	return perDay, total, top, crow.Err()
+}

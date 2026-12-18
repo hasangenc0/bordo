@@ -190,3 +190,45 @@ func TestCompactionRowsFollowAForkAndGoWithTruncation(t *testing.T) {
 		}
 	}
 }
+
+func TestUsageByDayAddsUpTurnsAndRanksChats(t *testing.T) {
+	s := seeded(t)
+	ctx := context.Background()
+	if err := s.CreateSession(ctx, "big", "Big build"); err != nil {
+		t.Fatal(err)
+	}
+	add := func(chat, usage string) {
+		t.Helper()
+		if err := s.AppendTurnUsage(ctx, chat, "reply", "", usage); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("a", `{"input_tokens":1000,"output_tokens":100,"cache_read_tokens":500,"model_calls":2,"tool_calls":1,"seconds":4}`)
+	add("big", `{"input_tokens":50000,"output_tokens":4000,"model_calls":30,"tool_calls":29,"seconds":300}`)
+	add("big", `{"input_tokens":20000,"output_tokens":1000,"model_calls":10,"tool_calls":9,"seconds":60}`)
+	_ = s.AppendTurn(ctx, "a", "an old reply with no usage", "")
+
+	days, total, top, err := s.UsageByDay(ctx, 30, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(days) != 1 || days[0].Turns != 3 {
+		t.Fatalf("days = %+v", days)
+	}
+	if total.InputTokens != 71000 || total.OutputTokens != 5100 || total.CacheReadTokens != 500 || total.ToolCalls != 39 || total.Turns != 3 {
+		t.Fatalf("total = %+v", total)
+	}
+	if len(top) != 2 || top[0].ID != "big" || top[0].Title != "Big build" || top[0].Turns != 2 || top[0].InputTokens != 70000 {
+		t.Fatalf("top = %+v", top)
+	}
+	if d, _, _, _ := s.UsageByDay(ctx, 1, 5); len(d) != 1 {
+		t.Fatalf("today is inside a 1 day window: %+v", d)
+	}
+}
+
+func TestUsageByDayWithNoUsageIsEmptyNotAnError(t *testing.T) {
+	days, total, top, err := seeded(t).UsageByDay(context.Background(), 30, 5)
+	if err != nil || len(days) != 0 || total.Turns != 0 || len(top) != 0 {
+		t.Fatalf("%v %+v %+v %+v", err, days, total, top)
+	}
+}

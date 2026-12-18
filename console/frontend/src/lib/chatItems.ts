@@ -56,3 +56,12 @@ export function usageDetail(u: TurnUsage): string {
   ]
   return rows.filter(Boolean).join('\n')
 }
+
+/** "Working · 5m 22s · ↓ 33.1k tokens": how long the turn has run and how much it has written. */
+export function liveLine(live: { startedAt: number; usage?: TurnUsage }, now: number): string {
+  const secs = Math.max(0, Math.floor((now - live.startedAt) / 1000))
+  const parts: string[] = []
+  if (secs >= 3) parts.push(secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : `${secs}s`)
+  if (live.usage && live.usage.output_tokens > 0) parts.push(`↓ ${compact(live.usage.output_tokens)} tokens`)
+  return parts.join(' · ')
+}

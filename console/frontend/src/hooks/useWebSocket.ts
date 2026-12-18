@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Message, WSIncoming, WSOutgoing } from '../types'
+import type { LiveTurn, Message, WSIncoming, WSOutgoing } from '../types'
 
 const RECONNECT_DELAY_MS = 3000
 
@@ -15,6 +15,7 @@ export function useWebSocket(
   const [messages, setMessages] = useState<Message[]>([])
   const [connected, setConnected] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [live, setLive] = useState<LiveTurn | null>(null)
   const wsRef = useRef<WebSocket | null>(null)
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const onEventRef = useRef(onEvent)
@@ -32,6 +33,7 @@ export function useWebSocket(
     const payload: WSOutgoing = { type: 'message', content, token: tokenRef.current }
     ws.send(JSON.stringify(payload))
     setBusy(true)
+    setLive({ startedAt: Date.now() })
     setMessages((prev) => [
       ...prev,
       { id: nextId('local'), role: 'user', content, timestamp: Date.now() },
@@ -90,8 +92,13 @@ export function useWebSocket(
               { id: nextId('a'), role: 'assistant', content: msg.content ?? '', timestamp: Date.now() },
             ])
             break
+          case 'usage':
+            // The agent's clock, so a reconnect still shows the true elapsed time.
+            if (msg.usage) setLive({ usage: msg.usage, startedAt: Date.now() - msg.usage.seconds * 1000 })
+            break
           case 'error':
             setBusy(false)
+            setLive(null)
             setMessages((prev) => [
               ...prev,
               { id: nextId('e'), role: 'assistant', content: msg.content ?? 'Something went wrong', isError: true, timestamp: Date.now() },
@@ -125,6 +132,7 @@ export function useWebSocket(
             break
           case 'done': {
             setBusy(false)
+            setLive(null)
             // Any call still "running" at the end of a turn never reported back. The turn's cost goes on its last reply.
             const usage = msg.usage
             setMessages((prev) => {
@@ -149,6 +157,7 @@ export function useWebSocket(
       ws.onclose = () => {
         setConnected(false)
         setBusy(false)
+        setLive(null)
         // Only reconnect if we're still on the same chat session (epoch unchanged).
         if (epochRef.current === epoch) {
           reconnectTimer.current = setTimeout(() => connect(epoch), RECONNECT_DELAY_MS)
@@ -203,5 +212,5 @@ export function useWebSocket(
     }
   }, [])
 
-  return { messages, send, stop, connected, busy }
+  return { messages, send, stop, connected, busy, live }
 }

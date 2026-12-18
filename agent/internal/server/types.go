@@ -14,7 +14,7 @@ type ChatMessage struct {
 
 // WSFrame is an outbound WebSocket frame from the agent.
 type WSFrame struct {
-	Type     string         `json:"type"`                // "message" | "tool_call" | "tool_result" | "done" | "error" | "history" | "running"
+	Type     string         `json:"type"`                // "message" | "tool_call" | "tool_result" | "usage" | "done" | "error" | "history" | "running"
 	Role     string         `json:"role,omitempty"`      // "assistant" (type=message)
 	Content  string         `json:"content,omitempty"`   // type=message or type=error
 	ToolName string         `json:"tool_name,omitempty"` // type=tool_call
@@ -23,7 +23,7 @@ type WSFrame struct {
 	Data     any            `json:"data,omitempty"`      // type=tool_result
 	Error    string         `json:"error,omitempty"`     // type=tool_result on failure
 	ClientID string         `json:"client_id,omitempty"` // type=ack: the message that was accepted
-	Usage    *TurnUsage     `json:"usage,omitempty"`     // type=done: what the turn cost (absent when no model was called)
+	Usage    *TurnUsage     `json:"usage,omitempty"`     // type=usage (running total, while the turn works) or type=done (final)
 }
 
 // MCPRequest is a tool call posted to /mcp.

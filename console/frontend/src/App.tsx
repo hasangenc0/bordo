@@ -88,7 +88,7 @@ function Shell() {
   const onHome = location.pathname === '/'
   const activeChat = chats.find((c) => c.id === activeChatId)
 
-  const { messages, send, stop, connected, busy } = useWebSocket(AGENT_WS_URL, token, activeChatId, (msg: WSIncoming) => {
+  const { messages, send, stop, connected, busy, live } = useWebSocket(AGENT_WS_URL, token, activeChatId, (msg: WSIncoming) => {
     if (msg.type === 'action' && msg.action_id) {
       const ev: ActionEvent = {
         id: msg.action_id,
@@ -204,6 +204,7 @@ function Shell() {
                     onStop={stop}
                     connected={connected}
                     busy={busy}
+                    live={live}
                     title={activeChat?.title}
                   />
                 }
@@ -257,6 +258,7 @@ function Shell() {
                 onStop={stop}
                 connected={connected}
                 busy={busy}
+                live={live}
                 chatId={activeChatId}
                 title={activeChat?.title}
               />

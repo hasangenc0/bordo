@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { listRegions } from '../api'
 import { LineChart } from '../components/LineChart'
 import { PageHeader } from '../components/PageHeader'
+import { UsagePanel } from '../components/UsagePanel'
 import { useFetch } from '../hooks/useFetch'
 import { queryLogs, queryRange, RANGES, type LogLine, type MetricResult } from '../lib/metrics'
 
-type Mode = 'metrics' | 'logs'
+type Mode = 'metrics' | 'logs' | 'tokens'
 
 const METRIC_EXAMPLES = ['up', 'sum(rate(http_server_request_duration_seconds_count[5m]))', 'sum by (job) (rate(http_server_request_duration_seconds_count[5m]))']
 const LOG_EXAMPLES = ['{job=~".+"}', '{job=~".+"} |= "error"']
@@ -44,7 +45,7 @@ export function ObservePage() {
 
   const switchMode = (m: Mode) => {
     setMode(m)
-    setQuery(m === 'metrics' ? METRIC_EXAMPLES[0] : LOG_EXAMPLES[0])
+    if (m !== 'tokens') setQuery(m === 'metrics' ? METRIC_EXAMPLES[0] : LOG_EXAMPLES[0])
     setError(null)
   }
 
@@ -58,8 +59,11 @@ export function ObservePage() {
       <div className="tabs">
         <button className={`tab${mode === 'metrics' ? ' tab--active' : ''}`} onClick={() => switchMode('metrics')}>Metrics</button>
         <button className={`tab${mode === 'logs' ? ' tab--active' : ''}`} onClick={() => switchMode('logs')}>Logs</button>
+        <button className={`tab${mode === 'tokens' ? ' tab--active' : ''}`} onClick={() => switchMode('tokens')}>Tokens</button>
       </div>
 
+      {mode === 'tokens' ? <UsagePanel /> : (
+        <>
       <div className="query-box">
         <textarea
           className="input mono"
@@ -110,6 +114,8 @@ export function ObservePage() {
             ))}
           </div>
         )
+      )}
+        </>
       )}
     </div>
   )

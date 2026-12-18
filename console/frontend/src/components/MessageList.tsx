@@ -1,16 +1,28 @@
-import { useEffect, useRef } from 'react'
-import type { Message } from '../types'
+import { useEffect, useRef, useState } from 'react'
+import type { LiveTurn, Message } from '../types'
 import { Markdown } from './Markdown'
 import { ToolCard } from './ToolCard'
 import { ToolGroup } from './ToolGroup'
-import { groupItems, usageDetail, usageSummary } from '../lib/chatItems'
+import { groupItems, liveLine, usageDetail, usageSummary } from '../lib/chatItems'
 
 interface Props {
   messages: Message[]
   busy: boolean
+  live?: LiveTurn | null
 }
 
-export function MessageList({ messages, busy }: Props) {
+/** Re-renders every second while a turn runs, so the clock moves. */
+function LiveLine({ live }: { live: LiveTurn }) {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [])
+  const line = liveLine(live, now)
+  return line ? <div className="live-line" aria-live="off">{line}</div> : null
+}
+
+export function MessageList({ messages, busy, live }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const stickRef = useRef(true)
 
@@ -54,6 +66,7 @@ export function MessageList({ messages, busy }: Props) {
       {showThinking && (
         <div className="message message--assistant">
           <div className="message-bubble thinking" aria-label="Bordo is thinking"><span /><span /><span /></div>
+          {live && <LiveLine live={live} />}
         </div>
       )}
     </div>

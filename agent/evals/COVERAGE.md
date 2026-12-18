@@ -13,6 +13,7 @@ Live = the real model (DeepSeek) against mock services (these measure behaviour 
 | Scheduled tasks | REST CRUD and validation, auth, run-now creates a chat with the result, read-only by default, writes tasks (deploys run, deletes ask, web read gates deploys), no self-scheduling, overlap refused, failures switch a task off, survives restart, chat tools ask first | schedules | smoke |
 | Publishing built files | workspace files reach the repo branch byte for byte through code_import, never retyped with code_write_file, secrets (.env) and the default branch left alone; the live model chooses code_import | publish | smoke + live |
 | Context compaction | /compact summarises the chat for the model and the next turn starts from the summary, the user's chat stays whole, nothing to compact is reported | compact | smoke |
+| Token usage | a live usage frame per model call, the turn's cost on done and stored with each reply, /usage totals and per-day history, empty report when nothing is recorded | usage | smoke |
 | Run limits | repeat guard, token budget, stop | limits | smoke |
 | Trust model (deterministic) | deploy after a web read needs approval (approve runs, reject does not), taint is per chat and carries to later turns, `remember` gated and only written when approved, untrusted output labelled for the model, safety rules in the system prompt | agent | smoke |
 | Loop robustness | tool error fed back, unknown tool, malformed arguments, parallel tool calls, huge output under a tiny context, model endpoint down | agent | smoke |

@@ -20,6 +20,12 @@ export interface TurnUsage {
   seconds: number
 }
 
+/** The turn in progress: when it began and what it has used so far. */
+export interface LiveTurn {
+  startedAt: number
+  usage?: TurnUsage
+}
+
 export interface Message {
   id: string
   role: 'user' | 'assistant'
@@ -31,7 +37,7 @@ export interface Message {
 }
 
 export interface WSIncoming {
-  type: 'message' | 'tool_call' | 'tool_result' | 'done' | 'error' | 'history' | 'action' | 'running'
+  type: 'message' | 'tool_call' | 'tool_result' | 'usage' | 'done' | 'error' | 'history' | 'action' | 'running'
   content?: string
   role?: 'user' | 'assistant'
   tool_name?: string

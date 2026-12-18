@@ -1269,3 +1269,12 @@ td.ellipsis { max-width: 280px; display: table-cell; }
 .disk[data-level="critical"] .disk-fill { background: var(--status-failed); }
 .disk[data-level="critical"] .disk-row > span:last-child { color: var(--status-failed); font-weight: 600; }
 .notice--warn { border-color: var(--status-warning); background: rgba(217, 131, 11, 0.06); }
+
+/* live turn counter and token usage */
+.live-line { align-self: center; margin-left: 10px; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.usage-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin: 12px 0; }
+.usage-value { font-size: 24px; font-weight: 600; margin: 2px 0; }
+.usage-bars { display: flex; align-items: flex-end; gap: 2px; height: 140px; margin-top: 10px; }
+.usage-bar { flex: 1; min-width: 2px; background: var(--accent); border-radius: 2px 2px 0 0; }
+.usage-chat { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; }
+.usage-chat-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

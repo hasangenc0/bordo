@@ -245,6 +245,7 @@ func (s *Server) runTurn(ctx context.Context, r *run, chatID, runKey string, ses
 		},
 		Usage: func(u harness.Usage) {
 			total.add(u)
+			r.emit(WSFrame{Type: "usage", Usage: total.snapshot(time.Since(r.started))})
 			s.logger.Debug("model usage", "chat", chatID, "in", u.InputTokens, "out", u.OutputTokens, "cache_read", u.CacheReadTokens, "cache_write", u.CacheWriteTokens)
 		},
 		Compacted: func(note string) { s.logger.Info("context compacted", "chat", chatID, "note", note) },

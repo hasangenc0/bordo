@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import type { Message } from '../types'
+import type { LiveTurn, Message } from '../types'
 import { MessageList } from './MessageList'
 import { ArrowUp, Square } from 'lucide-react'
 import { Logo } from './Logo'
@@ -10,6 +10,7 @@ interface Props {
   onStop?: () => void
   connected: boolean
   busy: boolean
+  live?: LiveTurn | null
   chatId: string | null
   title?: string
   /** 'page' is the full-width home chat; 'dock' is the side panel on other pages. */
@@ -24,7 +25,7 @@ export const DEFAULT_SUGGESTIONS = [
   'Add a /health endpoint to my app and open a PR',
 ]
 
-export function ChatPane({ messages, onSend, onStop, connected, busy, chatId, title, variant = 'dock', suggestions = DEFAULT_SUGGESTIONS }: Props) {
+export function ChatPane({ messages, onSend, onStop, connected, busy, live, chatId, title, variant = 'dock', suggestions = DEFAULT_SUGGESTIONS }: Props) {
   const [draft, setDraft] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   // A brand-new conversation has no socket until the first message creates it,
@@ -73,7 +74,7 @@ export function ChatPane({ messages, onSend, onStop, connected, busy, chatId, ti
           </div>
         </div>
       ) : (
-        <MessageList messages={messages} busy={busy} />
+        <MessageList messages={messages} busy={busy} live={live} />
       )}
 
       <div className="composer-wrap">
