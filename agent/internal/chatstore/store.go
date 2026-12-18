@@ -75,6 +75,18 @@ func migrate(db *sql.DB) error {
 			return err
 		}
 	}
+	// A compaction row replaces the first `covers` messages of the chat in what the model sees,
+	// with `summary`. The messages stay stored and shown; only the model's view is shorter.
+	for _, col := range []struct{ name, def string }{{"summary", "TEXT NOT NULL DEFAULT ''"}, {"covers", "INTEGER NOT NULL DEFAULT 0"}} {
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('chat_messages') WHERE name = ?`, col.name).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			if _, err := db.Exec(`ALTER TABLE chat_messages ADD COLUMN ` + col.name + ` ` + col.def); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
@@ -186,12 +198,25 @@ type Turn struct {
 	Role     string
 	Content  string
 	TurnJSON string
+	// Summary is set on a compaction row: the model sees it in place of the first Covers messages
+	// (compaction rows not counted).
+	Summary string
+	Covers  int
+}
+
+// AppendCompaction records that the chat's first `covers` messages are, for the model, replaced by
+// summary. note is the line shown in the chat.
+func (s *Store) AppendCompaction(ctx context.Context, sessionID, note, summary string, covers int) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO chat_messages (session_id, role, content, summary, covers) VALUES (?, 'assistant', ?, ?, ?)`,
+		sessionID, note, summary, covers)
+	return err
 }
 
 // GetTurns returns the chat's messages in order, with the model transcripts of assistant turns.
 func (s *Store) GetTurns(ctx context.Context, sessionID string) ([]Turn, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT role, content, turn_json FROM chat_messages WHERE session_id = ? ORDER BY id`, sessionID)
+		`SELECT role, content, turn_json, summary, covers FROM chat_messages WHERE session_id = ? ORDER BY id`, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +224,7 @@ func (s *Store) GetTurns(ctx context.Context, sessionID string) ([]Turn, error) 
 	var out []Turn
 	for rows.Next() {
 		var t Turn
-		if err := rows.Scan(&t.Role, &t.Content, &t.TurnJSON); err != nil {
+		if err := rows.Scan(&t.Role, &t.Content, &t.TurnJSON, &t.Summary, &t.Covers); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -295,8 +320,8 @@ func (s *Store) Fork(ctx context.Context, srcID, newID string, n int) (*ChatSess
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO chat_messages (session_id, role, content, turn_json, usage_json, created_at)
-		 SELECT ?, role, content, turn_json, usage_json, created_at FROM chat_messages WHERE session_id = ? AND id < ? ORDER BY id`,
+		`INSERT INTO chat_messages (session_id, role, content, turn_json, usage_json, summary, covers, created_at)
+		 SELECT ?, role, content, turn_json, usage_json, summary, covers, created_at FROM chat_messages WHERE session_id = ? AND id < ? ORDER BY id`,
 		newID, srcID, cut); err != nil {
 		return nil, err
 	}

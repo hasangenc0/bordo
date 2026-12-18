@@ -77,7 +77,7 @@ func (a *Agent) fit(ctx context.Context, system string, transcript []Message) ([
 	if err != nil || strings.TrimSpace(summary) == "" {
 		summary = "(the earlier part of this conversation was dropped to fit the context window; its details are no longer available)"
 	}
-	head := "[Summary of the earlier conversation, replacing it to save space]\n"
+	head := SummaryHead
 	if saved != "" {
 		head = "[Summary of the earlier conversation, replacing it to save space. The full earlier text is saved in the workspace at " + saved + "; search it with grep if a detail is missing.]\n"
 	}
@@ -209,13 +209,17 @@ func transcriptText(head []Message, resultLimit, callLimit int) string {
 }
 
 func (a *Agent) summarise(ctx context.Context, head []Message) (string, error) {
+	return a.summariseFocus(ctx, head, "")
+}
+
+func (a *Agent) summariseFocus(ctx context.Context, head []Message, focus string) (string, error) {
 	text := transcriptText(head, 1200, 600)
 	const maxIn = 400_000
 	if len(text) > maxIn {
 		text = text[len(text)-maxIn:]
 	}
 	resp, err := a.Provider.Complete(ctx, Request{
-		System:    summarisePrompt,
+		System:    summarisePrompt + focusNote(focus),
 		Messages:  []Message{{Role: "user", Text: text}},
 		MaxTokens: 4000,
 	})
@@ -238,3 +242,30 @@ func clipN(s string, n int) string {
 	}
 	return clip(s, n)
 }
+
+func focusNote(focus string) string {
+	if focus = strings.TrimSpace(focus); focus == "" {
+		return ""
+	}
+	return "\n\nThe user asked you to pay particular attention to: " + focus
+}
+
+// SummaryHead opens the message that stands in for a compacted conversation.
+const SummaryHead = "[Summary of the earlier conversation, replacing it to save space]\n"
+
+// SummaryMessage is the user message that replaces a compacted conversation.
+func SummaryMessage(summary string) Message {
+	return Message{Role: "user", Text: SummaryHead + summary}
+}
+
+// Summarise condenses msgs into a summary a fresh assistant could continue from. focus, if set,
+// says what matters most to keep.
+func Summarise(ctx context.Context, p Provider, msgs []Message, focus string) (string, error) {
+	return (&Agent{Provider: p}).summariseFocus(ctx, msgs, focus)
+}
+
+// TranscriptText renders msgs in full as plain text, for saving a copy before they are replaced.
+func TranscriptText(msgs []Message) string { return transcriptText(msgs, 0, 0) }
+
+// EstimateTokens is the approximate size of msgs in tokens.
+func EstimateTokens(msgs []Message) int { return estimate("", nil, msgs) }

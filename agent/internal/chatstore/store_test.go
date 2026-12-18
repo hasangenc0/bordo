@@ -157,3 +157,36 @@ func TestUsageIsStoredWithTheReplyAndSurvivesAFork(t *testing.T) {
 		t.Fatalf("fork lost the usage: %q", fm[len(fm)-1].Usage)
 	}
 }
+
+func TestCompactionRowsFollowAForkAndGoWithTruncation(t *testing.T) {
+	s := seeded(t) // user one, r1, user two, r2, user three
+	ctx := context.Background()
+	if err := s.AppendCompaction(ctx, "a", "Compacted", "SUMMARY", 4); err != nil {
+		t.Fatal(err)
+	}
+	turns, _ := s.GetTurns(ctx, "a")
+	last := turns[len(turns)-1]
+	if last.Summary != "SUMMARY" || last.Covers != 4 {
+		t.Fatalf("compaction row = %+v", last)
+	}
+	if err := s.AppendMessage(ctx, "a", "user", "four"); err != nil {
+		t.Fatal(err)
+	}
+	// A fork taken after the compaction keeps it, with the messages it covers.
+	if _, err := s.Fork(ctx, "a", "b", 3); err != nil {
+		t.Fatal(err)
+	}
+	ft, _ := s.GetTurns(ctx, "b")
+	if got := ft[len(ft)-1]; got.Summary != "SUMMARY" || got.Covers != 4 || len(ft) != 6 {
+		t.Fatalf("fork turns = %+v", ft)
+	}
+	// Rewinding to before the compaction removes it, so the model sees the real history again.
+	if err := s.TruncateFromUser(ctx, "a", 2); err != nil {
+		t.Fatal(err)
+	}
+	for _, tr := range func() []Turn { x, _ := s.GetTurns(ctx, "a"); return x }() {
+		if tr.Summary != "" {
+			t.Fatalf("a compaction covering removed messages must go too: %+v", tr)
+		}
+	}
+}

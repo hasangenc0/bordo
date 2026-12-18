@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/hasangenc0/bordo/agent/internal/chatstore"
 	"net/http"
 	"strings"
 	"sync"
@@ -123,6 +124,12 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		if cmd, arg, ok := slashCommand(userContent); ok && cmd == "compact" {
+			r2.attach(sub)
+			go s.runCompact(ctx, r2, chatID, runKey, arg)
+			continue
+		}
+
 		// The stored history is authoritative: another connection may have run the previous turn,
 		// and this connection's in-memory session would not have its reply.
 		history := s.history(r.Context(), chatID, session, userContent)
@@ -134,27 +141,37 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 
 // history is the model transcript for a chat: the stored user messages and, for each assistant
 // turn, the structured messages that produced the reply (tool calls and results included). Turns
-// stored before transcripts existed fall back to their plain text.
+// stored before transcripts existed fall back to their plain text. After a compaction the messages
+// it covers are replaced by its summary.
 func (s *Server) history(ctx context.Context, chatID string, session *Session, userContent string) []harness.Message {
 	if chatID != "" && s.chats != nil {
 		if turns, err := s.chats.GetTurns(ctx, chatID); err == nil {
+			summary, content, covers := splitCompaction(turns)
 			var out []harness.Message
-			for _, t := range turns {
-				switch {
-				case t.Role == "assistant" && t.TurnJSON != "":
-					if m := harness.Unmarshal(t.TurnJSON); len(m) > 0 {
-						out = append(out, m...)
-						continue
-					}
-					out = append(out, harness.Message{Role: "assistant", Text: t.Content})
-				case t.Role == "user" || t.Role == "assistant":
-					out = append(out, harness.Message{Role: t.Role, Text: t.Content})
-				}
+			for _, t := range content[covers:] {
+				out = append(out, turnMessages(t)...)
+			}
+			if summary != "" {
+				out = append([]harness.Message{harness.SummaryMessage(summary)}, out...)
 			}
 			return harness.Repair(out)
 		}
 	}
 	return harness.Repair(append(session.Transcript(), harness.Message{Role: "user", Text: userContent}))
+}
+
+// turnMessages is one stored message as the model's messages.
+func turnMessages(t chatstore.Turn) []harness.Message {
+	switch {
+	case t.Role == "assistant" && t.TurnJSON != "":
+		if m := harness.Unmarshal(t.TurnJSON); len(m) > 0 {
+			return m
+		}
+		return []harness.Message{{Role: "assistant", Text: t.Content}}
+	case t.Role == "user" || t.Role == "assistant":
+		return []harness.Message{{Role: t.Role, Text: t.Content}}
+	}
+	return nil
 }
 
 // runTurn runs one agent turn to completion, independent of any connection. Everything the user
@@ -213,6 +230,7 @@ func (s *Server) runTurn(ctx context.Context, r *run, chatID, runKey string, ses
 	}
 
 	defer func() { total.log(s.logger, chatID, time.Since(r.started)) }()
+	history = s.maybeAutoCompact(ctx, r, chatID, runKey, prov, session, history, userContent)
 	events := harness.Events{
 		Text: func(text string) {
 			r.emit(WSFrame{Type: "message", Role: "assistant", Content: text})
