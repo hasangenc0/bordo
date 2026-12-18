@@ -265,6 +265,9 @@ services:
       context: ../..
       dockerfile: deploy/bordo/Dockerfile.cloudflared
     profiles: ["cloudflare"]
+    # Lets a tunnel route reach an app's NodePort on this machine (http://host.docker.internal:<port>).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       - INFISICAL_SITE_URL=${INFISICAL_SITE_URL:-https://app.infisical.com}
       - INFISICAL_PROJECT_ID=${INFISICAL_PROJECT_ID:?run 'bordo secrets init' to set up secrets}
