@@ -133,3 +133,27 @@ func TestConcurrentWritersDoNotFailWithBusy(t *testing.T) {
 		t.Fatalf("concurrent write failed: %v", err)
 	}
 }
+
+func TestUsageIsStoredWithTheReplyAndSurvivesAFork(t *testing.T) {
+	s := seeded(t)
+	ctx := context.Background()
+	if err := s.AppendTurnUsage(ctx, "a", "r3", "", `{"input_tokens":1200,"output_tokens":30,"model_calls":2,"tool_calls":1,"seconds":4}`); err != nil {
+		t.Fatal(err)
+	}
+	msgs, _ := s.GetMessages(ctx, "a")
+	last := msgs[len(msgs)-1]
+	if string(last.Usage) == "" || msgs[0].Usage != nil {
+		t.Fatalf("usage must be on the reply only: reply=%q first=%q", last.Usage, msgs[0].Usage)
+	}
+	if err := s.AppendMessage(ctx, "a", "user", "four"); err != nil {
+		t.Fatal(err)
+	}
+	fork, err := s.Fork(ctx, "a", "b", 3) // everything before "four", including the costed reply
+	if err != nil {
+		t.Fatal(err)
+	}
+	fm, _ := s.GetMessages(ctx, fork.ID)
+	if string(fm[len(fm)-1].Usage) != string(last.Usage) {
+		t.Fatalf("fork lost the usage: %q", fm[len(fm)-1].Usage)
+	}
+}

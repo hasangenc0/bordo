@@ -23,6 +23,7 @@ type WSFrame struct {
 	Data     any            `json:"data,omitempty"`      // type=tool_result
 	Error    string         `json:"error,omitempty"`     // type=tool_result on failure
 	ClientID string         `json:"client_id,omitempty"` // type=ack: the message that was accepted
+	Usage    *TurnUsage     `json:"usage,omitempty"`     // type=done: what the turn cost (absent when no model was called)
 }
 
 // MCPRequest is a tool call posted to /mcp.

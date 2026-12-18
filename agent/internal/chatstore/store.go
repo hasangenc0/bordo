@@ -3,6 +3,7 @@ package chatstore
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -27,6 +28,9 @@ type ChatMessage struct {
 	Role      string    `json:"role"`
 	Content   string    `json:"content"`
 	CreatedAt time.Time `json:"created_at"`
+	// Usage is what the turn cost, as JSON: tokens in and out, model calls, tool calls, seconds. Only
+	// assistant messages written after usage was recorded have it.
+	Usage json.RawMessage `json:"usage,omitempty"`
 }
 
 func Open(path string) (*Store, error) {
@@ -59,6 +63,15 @@ func migrate(db *sql.DB) error {
 	}
 	if n == 0 {
 		if _, err := db.Exec(`ALTER TABLE chat_messages ADD COLUMN turn_json TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	// usage_json is what an assistant turn cost (tokens, calls, time), shown next to its reply.
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('chat_messages') WHERE name = 'usage_json'`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		if _, err := db.Exec(`ALTER TABLE chat_messages ADD COLUMN usage_json TEXT NOT NULL DEFAULT ''`); err != nil {
 			return err
 		}
 	}
@@ -152,9 +165,14 @@ func (s *Store) AppendMessage(ctx context.Context, sessionID, role, content stri
 // AppendTurn stores an assistant message together with the model transcript of the turn that
 // produced it (opaque JSON owned by the caller).
 func (s *Store) AppendTurn(ctx context.Context, sessionID, content, turnJSON string) error {
+	return s.AppendTurnUsage(ctx, sessionID, content, turnJSON, "")
+}
+
+// AppendTurnUsage is AppendTurn that also records what the turn cost (a JSON object, or "").
+func (s *Store) AppendTurnUsage(ctx context.Context, sessionID, content, turnJSON, usageJSON string) error {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO chat_messages (session_id, role, content, turn_json) VALUES (?, 'assistant', ?, ?)`,
-		sessionID, content, turnJSON)
+		`INSERT INTO chat_messages (session_id, role, content, turn_json, usage_json) VALUES (?, 'assistant', ?, ?, ?)`,
+		sessionID, content, turnJSON, usageJSON)
 	if err != nil {
 		return err
 	}
@@ -191,7 +209,7 @@ func (s *Store) GetTurns(ctx context.Context, sessionID string) ([]Turn, error) 
 
 func (s *Store) GetMessages(ctx context.Context, sessionID string) ([]ChatMessage, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, session_id, role, content, created_at FROM chat_messages WHERE session_id = ? ORDER BY id`,
+		`SELECT id, session_id, role, content, created_at, usage_json FROM chat_messages WHERE session_id = ? ORDER BY id`,
 		sessionID)
 	if err != nil {
 		return nil, err
@@ -200,9 +218,12 @@ func (s *Store) GetMessages(ctx context.Context, sessionID string) ([]ChatMessag
 	var out []ChatMessage
 	for rows.Next() {
 		var m ChatMessage
-		var ca string
-		if err := rows.Scan(&m.ID, &m.SessionID, &m.Role, &m.Content, &ca); err != nil {
+		var ca, usage string
+		if err := rows.Scan(&m.ID, &m.SessionID, &m.Role, &m.Content, &ca, &usage); err != nil {
 			continue
+		}
+		if json.Valid([]byte(usage)) {
+			m.Usage = json.RawMessage(usage)
 		}
 		m.CreatedAt, _ = time.Parse("2006-01-02T15:04:05Z", ca)
 		out = append(out, m)
@@ -274,8 +295,8 @@ func (s *Store) Fork(ctx context.Context, srcID, newID string, n int) (*ChatSess
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO chat_messages (session_id, role, content, turn_json, created_at)
-		 SELECT ?, role, content, turn_json, created_at FROM chat_messages WHERE session_id = ? AND id < ? ORDER BY id`,
+		`INSERT INTO chat_messages (session_id, role, content, turn_json, usage_json, created_at)
+		 SELECT ?, role, content, turn_json, usage_json, created_at FROM chat_messages WHERE session_id = ? AND id < ? ORDER BY id`,
 		newID, srcID, cut); err != nil {
 		return nil, err
 	}

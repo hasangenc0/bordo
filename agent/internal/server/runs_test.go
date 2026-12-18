@@ -294,3 +294,32 @@ func TestMaxStepsDefaultsToTheHarnessAndCanBeSet(t *testing.T) {
 		t.Fatalf("a negative value is ignored, got %d", maxSteps())
 	}
 }
+
+// The app shows what a turn cost next to its reply: the done frame carries it, and it is stored
+// with the message so it is still there when the chat is reopened.
+func TestDoneFrameAndStoredReplyCarryUsage(t *testing.T) {
+	h := newChatHarness(t)
+	close(h.release)
+	c := h.dial()
+	send(t, c, map[string]any{"type": "message", "content": "do it"})
+	fs := frames(t, c, "done")
+	done := fs[len(fs)-1]
+	u, _ := done["usage"].(map[string]any)
+	if u == nil || u["model_calls"] != float64(2) || u["tool_calls"] != float64(1) {
+		t.Fatalf("done frame usage = %v", done["usage"])
+	}
+	waitFor(t, "the reply to be saved with its usage", func() bool {
+		msgs := h.messages()
+		return len(msgs) == 2 && len(msgs[1].Usage) > 0
+	})
+	var stored struct {
+		ModelCalls int `json:"model_calls"`
+		ToolCalls  int `json:"tool_calls"`
+	}
+	if err := json.Unmarshal(h.messages()[1].Usage, &stored); err != nil || stored.ModelCalls != 2 || stored.ToolCalls != 1 {
+		t.Fatalf("stored usage = %s (%v)", h.messages()[1].Usage, err)
+	}
+	if len(h.messages()[0].Usage) != 0 {
+		t.Fatalf("a user message has no usage: %s", h.messages()[0].Usage)
+	}
+}

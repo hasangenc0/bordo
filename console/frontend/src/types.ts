@@ -8,12 +8,25 @@ export interface ToolActivity {
   error?: string
 }
 
+/** What one assistant turn cost: sent with the 'done' frame and stored with the reply. */
+export interface TurnUsage {
+  input_tokens: number
+  output_tokens: number
+  cache_read_tokens?: number
+  cache_write_tokens?: number
+  context_tokens?: number
+  model_calls: number
+  tool_calls: number
+  seconds: number
+}
+
 export interface Message {
   id: string
   role: 'user' | 'assistant'
   content: string
   isError?: boolean
   tool?: ToolActivity
+  usage?: TurnUsage
   timestamp: number
 }
 
@@ -25,7 +38,8 @@ export interface WSIncoming {
   input?: Record<string, unknown>
   data?: unknown
   error?: string
-  messages?: Array<{ role: 'user' | 'assistant'; content: string }>
+  usage?: TurnUsage
+  messages?: Array<{ role: 'user' | 'assistant'; content: string; usage?: TurnUsage }>
   // action event fields
   action_id?: string
   action_kind?: string // 'deploy' | 'delete' | 'restart' | 'build' | 'rollback'

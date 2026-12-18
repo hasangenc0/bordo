@@ -46,7 +46,7 @@ const RUNNING_LABELS: Record<string, string> = {
   build_trigger: 'Starting build',
 }
 
-function title(t: ToolActivity): string {
+export function title(t: ToolActivity): string {
   const target = s(t.input?.path) || s(t.input?.query) || s(t.input?.name) || s(t.input?.region)
   const base =
     t.status === 'running'
@@ -139,7 +139,7 @@ function Rich({ t }: { t: ToolActivity }): ReactNode {
   }
 }
 
-const ALWAYS_OPEN = new Set(['code_diff', 'code_commit_push', 'code_open_pr', 'region_add', 'deploy', 'rollback', 'build_trigger'])
+export const ALWAYS_OPEN = new Set(['code_diff', 'code_commit_push', 'code_open_pr', 'region_add', 'deploy', 'rollback', 'build_trigger'])
 
 export function ToolCard({ tool }: { tool: ToolActivity }) {
   const [open, setOpen] = useState(false)

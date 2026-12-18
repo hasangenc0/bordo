@@ -76,6 +76,7 @@ export function useWebSocket(
                 id: `history-${i}-${m.role}`,
                 role: m.role,
                 content: m.content,
+                usage: m.usage,
                 timestamp: Date.now() - ((msg.messages?.length ?? 0) - i) * 1000,
               })),
               // keep anything the user sent while the history was in flight
@@ -122,15 +123,26 @@ export function useWebSocket(
               return next
             })
             break
-          case 'done':
+          case 'done': {
             setBusy(false)
-            // Any call still "running" at the end of a turn never reported back.
-            setMessages((prev) =>
-              prev.some((m) => m.tool?.status === 'running')
+            // Any call still "running" at the end of a turn never reported back. The turn's cost goes on its last reply.
+            const usage = msg.usage
+            setMessages((prev) => {
+              let next = prev.some((m) => m.tool?.status === 'running')
                 ? prev.map((m) => (m.tool?.status === 'running' ? { ...m, tool: { ...m.tool, status: 'done' as const } } : m))
-                : prev,
-            )
+                : prev
+              if (usage) {
+                for (let i = next.length - 1; i >= 0 && next[i].role !== 'user'; i--) {
+                  if (!next[i].tool && !next[i].isError) {
+                    next = next.map((m, j) => (j === i ? { ...m, usage } : m))
+                    break
+                  }
+                }
+              }
+              return next
+            })
             break
+          }
         }
       }
 

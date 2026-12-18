@@ -163,6 +163,9 @@ func (s *Server) history(ctx context.Context, chatID string, session *Session, u
 func (s *Server) runTurn(ctx context.Context, r *run, chatID, runKey string, session *Session, history []harness.Message, userContent string) {
 	defer s.runs.end(r)
 
+	var fullReply string
+	var total usageTotal
+
 	// persist stores the visible reply and the structured turn behind it.
 	persist := func(reply string, turn []harness.Message) {
 		if reply == "" && len(turn) == 0 {
@@ -180,14 +183,20 @@ func (s *Server) runTurn(ctx context.Context, r *run, chatID, runKey string, ses
 		if chatID != "" && s.chats != nil {
 			pctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			_ = s.chats.AppendTurn(pctx, chatID, reply, harness.Marshal(turn))
+			usage := ""
+			if u := total.snapshot(time.Since(r.started)); u != nil {
+				if b, err := json.Marshal(u); err == nil {
+					usage = string(b)
+				}
+			}
+			_ = s.chats.AppendTurnUsage(pctx, chatID, reply, harness.Marshal(turn), usage)
 		}
 	}
 	finish := func() {
 		r.mu.Lock()
 		r.persisted = true
 		r.mu.Unlock()
-		r.emit(WSFrame{Type: "done"})
+		r.emit(WSFrame{Type: "done", Usage: total.snapshot(time.Since(r.started))})
 	}
 
 	// Pick up a key configured after startup (e.g. via 'bordo setup').
@@ -203,8 +212,6 @@ func (s *Server) runTurn(ctx context.Context, r *run, chatID, runKey string, ses
 		return
 	}
 
-	var fullReply string
-	var total usageTotal
 	defer func() { total.log(s.logger, chatID, time.Since(r.started)) }()
 	events := harness.Events{
 		Text: func(text string) {
@@ -215,6 +222,7 @@ func (s *Server) runTurn(ctx context.Context, r *run, chatID, runKey string, ses
 			fullReply += text
 		},
 		ToolCall: func(c harness.ToolCall) {
+			total.addTool()
 			r.emit(WSFrame{Type: "tool_call", ToolName: c.Name, Input: c.Input})
 		},
 		Usage: func(u harness.Usage) {

@@ -1093,7 +1093,12 @@ a.rail-row:hover { color: var(--accent-hover); text-decoration: underline; }
 .message--user .message-bubble { max-width: 80%; }
 .message-bubble--error { border-color: var(--status-failed) !important; color: var(--status-failed); }
 .message--tool { justify-content: flex-start; margin: -4px 0; }
-.message--tool > .tool-activity { max-width: 88%; width: 100%; }
+.message--tool > .tool-activity, .message--tool > .tool-group { max-width: 88%; width: 100%; }
+.tool-group { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); font-size: 13px; overflow: hidden; }
+.tool-group--failed { border-color: var(--status-failed); }
+.tool-group-failed { color: var(--status-failed); font-size: 12px; }
+.tool-group-list { display: flex; flex-direction: column; gap: 6px; padding: 6px; border-top: 1px solid var(--border); max-height: 360px; overflow: auto; }
+.message-usage { margin-top: 6px; font-size: 11px; color: var(--text-muted); cursor: default; }
 
 .thinking { display: inline-flex; gap: 4px; padding: 14px 16px !important; }
 .thinking span { width: 6px; height: 6px; border-radius: 50%; background: var(--text-placeholder); animation: blink 1.2s infinite ease-in-out; }
