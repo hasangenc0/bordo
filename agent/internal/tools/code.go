@@ -430,7 +430,10 @@ func (c *CodeTools) Tools() []*Tool {
 	tools := []*Tool{
 		c.tool("code_checkout",
 			"Prepare the project's source for editing: clones the repo if needed, fetches, and switches to a working branch (default bordo/change-<timestamp>). Call this first before any other code_* tool. Resumes the current working branch if one exists.",
-			map[string]any{"branch": prop("string", "Working branch name (optional)")}, nil, c.checkout),
+			map[string]any{
+				"branch": prop("string", "Working branch name (optional)"),
+				"reset":  prop("boolean", "Throw away local changes and unpushed commits and restore the working branch to what is on GitHub (optional). Use it when the checkout is in a bad state, for example after importing the wrong directory."),
+			}, nil, c.checkout),
 		c.tool("code_list_files",
 			"List files in the project workspace (skips .git, node_modules, target, dist; max 500 entries).",
 			map[string]any{"path": prop("string", "Subdirectory, relative to repo root (optional)")}, nil, c.listFiles),
@@ -703,6 +706,22 @@ func (c *CodeTools) checkout(ctx context.Context, w *ws, params map[string]any) 
 	}
 	if _, err := w.git(ctx, "check-ref-format", "--branch", want); err != nil {
 		return nil, fmt.Errorf("invalid branch name %q", want)
+	}
+	if b, _ := params["reset"].(bool); b {
+		if _, err := w.git(ctx, "reset", "--hard"); err != nil {
+			return nil, err
+		}
+		if _, err := w.git(ctx, "clean", "-fdx", "-q"); err != nil {
+			return nil, err
+		}
+		target := "origin/" + base
+		if w.refExists(ctx, "refs/remotes/origin/"+want) {
+			target = "origin/" + want
+		}
+		if _, err := w.git(ctx, "checkout", "-B", want, target); err != nil {
+			return nil, err
+		}
+		cur = want
 	}
 	if cur != want {
 		dirty, err := w.dirty(ctx)
@@ -1061,6 +1080,10 @@ func (c *CodeTools) commitPush(ctx context.Context, w *ws, params map[string]any
 	if strings.TrimSpace(names) == "" {
 		return nil, errors.New("nothing to commit")
 	}
+	if err := w.checkStagedSize(strings.Fields(strings.TrimSpace(names))); err != nil {
+		_, _ = w.git(ctx, "reset", "-q")
+		return nil, err
+	}
 	if _, err := w.git(ctx, "-c", "user.name=Bordo Agent", "-c", "user.email=agent@bordo.local", "commit", "-m", msg); err != nil {
 		return nil, err
 	}
@@ -1068,7 +1091,7 @@ func (c *CodeTools) commitPush(ctx context.Context, w *ws, params map[string]any
 	if err != nil {
 		return nil, err
 	}
-	if _, err := w.git(ctx, "push", "-u", "origin", branch); err != nil {
+	if err := w.pushBranch(ctx, branch); err != nil {
 		return nil, fmt.Errorf("committed locally but push failed: %w", err)
 	}
 	cmp := ""
@@ -1127,4 +1150,78 @@ func (c *CodeTools) openPR(ctx context.Context, w *ws, params map[string]any) (a
 		return nil, fmt.Errorf("decode github response: %w", err)
 	}
 	return map[string]any{"url": out.HTMLURL, "number": out.Number}, nil
+}
+
+const (
+	maxCommitFiles = 1500
+	maxCommitBytes = 40 << 20
+	pushTimeout    = 2 * time.Minute
+)
+
+// checkStagedSize refuses a commit that is far larger than source code ever is: that is almost
+// always the wrong directory (a whole workspace, a cache), and pushing it is slow and permanent.
+func (w *ws) checkStagedSize(names []string) error {
+	var total int64
+	byDir := map[string]int64{}
+	for _, n := range names {
+		st, err := os.Stat(filepath.Join(w.dir, n))
+		if err != nil {
+			continue
+		}
+		total += st.Size()
+		top := n
+		if i := strings.IndexByte(n, '/'); i > 0 {
+			top = n[:i+1]
+		}
+		byDir[top] += st.Size()
+	}
+	if len(names) <= maxCommitFiles && total <= maxCommitBytes {
+		return nil
+	}
+	type kv struct {
+		k string
+		v int64
+	}
+	var top []kv
+	for k, v := range byDir {
+		top = append(top, kv{k, v})
+	}
+	sort.Slice(top, func(i, j int) bool { return top[i].v > top[j].v })
+	var parts []string
+	for i, e := range top {
+		if i == 4 {
+			break
+		}
+		parts = append(parts, fmt.Sprintf("%s (%d KB)", e.k, e.v/1024))
+	}
+	return fmt.Errorf("refusing to commit %d files, %d MB: that is far more than source code. Largest: %s. "+
+		"Nothing was committed. If a wrong directory was imported, call code_checkout with reset=true and import only the project directory",
+		len(names), total>>20, strings.Join(parts, ", "))
+}
+
+// pushBranch pushes the working branch. When GitHub has commits this checkout lacks (the branch was
+// also written some other way), it replays ours on top of them, preferring our version of any file
+// both sides changed, instead of failing.
+func (w *ws) pushBranch(ctx context.Context, branch string) error {
+	push := func() error {
+		pctx, cancel := context.WithTimeout(ctx, pushTimeout)
+		defer cancel()
+		_, err := w.git(pctx, "push", "-u", "origin", branch)
+		if err != nil && pctx.Err() == context.DeadlineExceeded {
+			return fmt.Errorf("git push took longer than %s and was stopped", pushTimeout)
+		}
+		return err
+	}
+	err := push()
+	if err == nil || !(strings.Contains(err.Error(), "non-fast-forward") || strings.Contains(err.Error(), "fetch first") || strings.Contains(err.Error(), "rejected")) {
+		return err
+	}
+	if _, ferr := w.git(ctx, "fetch", "origin", branch); ferr != nil {
+		return err
+	}
+	if _, rerr := w.git(ctx, "-c", "user.name=Bordo Agent", "-c", "user.email=agent@bordo.local", "rebase", "-X", "theirs", "origin/"+branch); rerr != nil {
+		_, _ = w.git(ctx, "rebase", "--abort")
+		return fmt.Errorf("%w (and rebasing onto what GitHub has failed: %v)", err, rerr)
+	}
+	return push()
 }

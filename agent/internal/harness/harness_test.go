@@ -848,3 +848,24 @@ func TestParseHeadersAndSentOnRequests(t *testing.T) {
 		t.Fatalf("headers: %v", got)
 	}
 }
+
+// A cache hit is reported separately, so the usage line shows what was really paid for.
+func TestOpenAIReportsPromptCacheHits(t *testing.T) {
+	for name, usage := range map[string]string{
+		"deepseek": `{"prompt_tokens":1000,"completion_tokens":5,"prompt_cache_hit_tokens":900}`,
+		"openai":   `{"prompt_tokens":1000,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":900}}`,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":`+usage+`}`)
+		}))
+		resp, err := NewOpenAI("k", "m", srv.URL).Complete(context.Background(), Request{System: "s", Messages: []Message{{Role: "user", Text: "q"}}})
+		srv.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		u := resp.Usage
+		if u.CacheReadTokens != 900 || u.InputTokens != 100 || u.OutputTokens != 5 {
+			t.Errorf("%s: %+v", name, u)
+		}
+	}
+}

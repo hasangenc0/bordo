@@ -24,7 +24,14 @@ const (
 	importMaxNotes = 25
 )
 
-var importSkipDirs = map[string]bool{".git": true, "node_modules": true, ".cache": true}
+// importSkipDirs are never copied: the agent's own bookkeeping that lives in every chat workspace
+// (.bordo transcripts and tool outputs, .tmp, .config), package caches and VCS data. Importing the
+// workspace root once pushed 50 MB of these.
+var importSkipDirs = map[string]bool{
+	".git": true, "node_modules": true, ".cache": true,
+	".bordo": true, ".tmp": true, ".config": true, ".local": true, ".npm": true,
+	"node-compile-cache": true, "__pycache__": true,
+}
 
 // importDenied reports files that must never be copied into a repository.
 func importDenied(name string) bool {

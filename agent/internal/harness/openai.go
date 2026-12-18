@@ -92,6 +92,11 @@ type oaiResponse struct {
 	Usage struct {
 		PromptTokens     int `json:"prompt_tokens"`
 		CompletionTokens int `json:"completion_tokens"`
+		// DeepSeek reports how much of the prompt came from its prefix cache; OpenAI nests the same figure.
+		PromptCacheHit int `json:"prompt_cache_hit_tokens"`
+		Details        struct {
+			Cached int `json:"cached_tokens"`
+		} `json:"prompt_tokens_details"`
 	} `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
@@ -175,7 +180,16 @@ func (o *OpenAI) once(ctx context.Context, req Request) (*Response, error) {
 	if r.Error != nil {
 		return nil, fmt.Errorf("model %s: %s", r.Error.Type, r.Error.Message)
 	}
-	out := &Response{Usage: Usage{InputTokens: r.Usage.PromptTokens, OutputTokens: r.Usage.CompletionTokens}}
+	// prompt_tokens includes the cached part; Usage.InputTokens is only what was not cached, as
+	// with Anthropic, so the two add up to the context size.
+	hit := r.Usage.PromptCacheHit
+	if hit == 0 {
+		hit = r.Usage.Details.Cached
+	}
+	if hit > r.Usage.PromptTokens {
+		hit = r.Usage.PromptTokens
+	}
+	out := &Response{Usage: Usage{InputTokens: r.Usage.PromptTokens - hit, OutputTokens: r.Usage.CompletionTokens, CacheReadTokens: hit}}
 	if len(r.Choices) == 0 {
 		out.Stop = StopEnd
 		return out, nil
