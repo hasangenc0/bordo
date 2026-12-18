@@ -267,5 +267,8 @@ func Summarise(ctx context.Context, p Provider, msgs []Message, focus string) (s
 // TranscriptText renders msgs in full as plain text, for saving a copy before they are replaced.
 func TranscriptText(msgs []Message) string { return transcriptText(msgs, 0, 0) }
 
+// EstimatePrompt is the approximate size in tokens of a system prompt together with tool definitions.
+func EstimatePrompt(system string, tools []ToolDef) int { return estimate(system, tools, nil) }
+
 // EstimateTokens is the approximate size of msgs in tokens.
 func EstimateTokens(msgs []Message) int { return estimate("", nil, msgs) }

@@ -220,7 +220,10 @@ func (s *Server) registerHarnessTools() {
 }
 
 // systemPrompt renders the prompt for one run.
-func (s *Server) systemPrompt() string {
+func (s *Server) systemPrompt() string { return harness.SystemPrompt(s.promptInfo()) }
+
+// promptInfo is what the prompt of one run is built from.
+func (s *Server) promptInfo() harness.PromptInfo {
 	info := harness.PromptInfo{
 		Now:        time.Now(),
 		Skills:     s.skills,
@@ -246,7 +249,7 @@ func (s *Server) systemPrompt() string {
 		}
 		info.DeferredTools = append(info.DeferredTools, d.Name)
 	}
-	return harness.SystemPrompt(info)
+	return info
 }
 
 // execTool runs one tool call for a run: it asks for approval when the tool needs it, streams the

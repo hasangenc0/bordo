@@ -38,6 +38,7 @@ type SlashCommand struct {
 
 var slashCommands = []SlashCommand{
 	{Name: "compact", Description: "Summarise the conversation so far to free up context", Hint: "[what to keep]"},
+	{Name: "context", Description: "Show what fills the model's context window"},
 }
 
 func (s *Server) handleCommands(w http.ResponseWriter, _ *http.Request) {

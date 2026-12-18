@@ -129,6 +129,11 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 			go s.runCompact(ctx, r2, chatID, runKey, arg)
 			continue
 		}
+		if cmd, _, ok := slashCommand(userContent); ok && cmd == "context" {
+			r2.attach(sub)
+			go s.runContext(ctx, r2, chatID, session)
+			continue
+		}
 
 		// The stored history is authoritative: another connection may have run the previous turn,
 		// and this connection's in-memory session would not have its reply.

@@ -251,3 +251,33 @@ func TestUsageEndpointReportsStoredTurns(t *testing.T) {
 		t.Fatalf("%s", rec.Body.String())
 	}
 }
+
+func TestContextCommandReportsTheWindowWithoutCallingTheModel(t *testing.T) {
+	h := newCompactHarness(t)
+	c := h.dial()
+	send(t, c, map[string]any{"type": "message", "content": "/context"})
+	fs := frames(t, c, "done")
+	if !hasFrame(fs, "message", "Context usage") || !hasFrame(fs, "message", "Messages") || !hasFrame(fs, "message", "Free space") {
+		t.Fatalf("got %v", fs)
+	}
+	h.mu.Lock()
+	n := len(h.requests)
+	h.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("/context called the model %d times", n)
+	}
+}
+
+func TestContextReportAddsUp(t *testing.T) {
+	s := &Server{tools: tools.NewToolRegistry()}
+	r := s.contextReport(nil)
+	if r.Window <= 0 || r.SystemPrompt <= 0 {
+		t.Fatalf("%+v", r)
+	}
+	if r.Used != r.SystemPrompt+r.Instructions+r.Skills+r.Tools+r.Messages || r.Free != r.Window-r.Used {
+		t.Fatalf("parts do not add up: %+v", r)
+	}
+	if !strings.Contains(r.Markdown(), "System prompt") {
+		t.Fatal(r.Markdown())
+	}
+}
