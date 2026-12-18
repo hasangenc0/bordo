@@ -38,6 +38,9 @@ type CodeTools struct {
 	cp   *CPClient
 	root string
 
+	// sessions is the directory holding one workspace per chat (default $BORDO_SESSIONS or /sessions).
+	sessions string
+
 	// Injection points for tests.
 	remoteURL func(host, owner, repo string) string
 	apiBase   string
@@ -453,6 +456,7 @@ func (c *CodeTools) Tools() []*Tool {
 				"new_string":  prop("string", "Replacement text"),
 				"replace_all": prop("boolean", "Replace every occurrence"),
 			}, []string{"path", "old_string", "new_string"}, c.editFile),
+		c.importTool(),
 		c.tool("code_search",
 			"Search the workspace with an extended regex (git grep). Max 100 hits.",
 			map[string]any{

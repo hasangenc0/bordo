@@ -68,6 +68,8 @@ func SystemPrompt(in PromptInfo) string {
 	} else {
 		b.WriteString("- No shell sandbox is configured, so there is no bash tool; the file tools still work in the workspace.\n")
 	}
+	b.WriteString("- Your workspace (bash and the file tools) and a project's repository checkout (the code_* tools) are different directories. To publish files you built in the workspace, call code_import to copy them across, then code_commit_push. Never read files and pass their content to code_write_file to move them: it costs tokens for every byte and a file recalled from memory comes out wrong. Use code_write_file and code_edit_file only for changes you are making to the repository directly.\n")
+	b.WriteString("- A turn is limited to a number of steps. For a large build, ship a working first slice and commit it early rather than finishing everything in one go; do not re-read files you just wrote.\n")
 	if in.HasSubAgents {
 		b.WriteString("- Sub-agents (task) run with their own context. They cannot start further sub-agents.\n")
 	}

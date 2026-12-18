@@ -1,6 +1,10 @@
 package harness
 
-import "testing"
+import (
+	"strings"
+	"testing"
+	"time"
+)
 
 // A closing offer that depends on the user is not a stalled turn. Nudging it makes the model
 // answer a "Continue" nobody sent ("you stopped me mid-thought"), seen on the live agent.
@@ -24,6 +28,17 @@ func TestStoppedEarlyIgnoresOffersThatWaitOnTheUser(t *testing.T) {
 	for _, s := range stalled {
 		if !stoppedEarly("end_turn", s) {
 			t.Errorf("should nudge: %q", s)
+		}
+	}
+}
+
+// A model that is not told the workspace and the repository are different directories retypes
+// every file through code_write_file. Keep the instruction in the prompt.
+func TestPromptSaysHowToPublishWorkspaceFiles(t *testing.T) {
+	p := SystemPrompt(PromptInfo{Now: time.Now(), HasSandbox: true})
+	for _, want := range []string{"code_import", "code_commit_push", "Never read files and pass their content to code_write_file"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("system prompt should mention %q", want)
 		}
 	}
 }
