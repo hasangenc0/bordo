@@ -33,6 +33,7 @@ function remote() {
 }
 
 const r = remote();
+const r2 = remote();
 const proj = { project: "shop-api" };
 const toolNames = (h: { llmRequests: any[] }) => h.llmRequests.flatMap((q) => (q.messages ?? []).flatMap((m: any) => (m.tool_calls ?? []).map((c: any) => c.function?.name)));
 
@@ -71,13 +72,35 @@ scenarios("publish", [
         check("the default branch was not touched", git(r.bare, "ls-tree", "-r", "--name-only", "main").trim() === ""),
       ];
     } },
+  { id: "one-call-publish-with-import-from", tags: ["code", "cost"],
+    opts: {
+      env: r2.env,
+      script: [
+        { tool: "write", args: { path: "site/index.html", content: "<h1>hi</h1>\n" } },
+        { tool: "code_checkout", args: { ...proj, branch: "bordo/onecall" } },
+        { tool: "code_commit_push", args: { ...proj, message: "Add the site", import_from: "site" } },
+        { text: "Pushed." },
+      ],
+    },
+    run: async (h) => {
+      const s = await h.ws("publish-2");
+      s.send({ type: "message", role: "user", content: "publish the site", client_id: "m1" });
+      const done = await s.done(1, 60_000);
+      s.close();
+      const tree = (() => { try { return git(r2.bare, "ls-tree", "-r", "--name-only", "bordo/onecall"); } catch (e) { return String(e); } })();
+      return [
+        check("the turn finished", done),
+        check("one call copied and pushed the files", /index\.html/.test(tree), { tree, results: s.frames.filter((f) => f.type === "tool_result").map((f) => `${f.tool_name}: ${f.error ?? JSON.stringify(f.data ?? "").slice(0, 400)}`) }),
+        check("code_import was not needed", !toolNames(h).includes("code_import"), toolNames(h)),
+      ];
+    } },
 ]);
 
 // The same situation with the real model: it must reach for code_import, not retype.
 const live: Case[] = [
   { id: "publishes-built-files-with-code-import", live: true, tags: ["code", "cost"],
     prompt: "In your workspace, create app/main.go (a hello-world Go program) and app/go.mod, then publish the app/ folder to the shop-api repository on a branch called bordo/hello and push it.",
-    opts: { env: r.env, timeoutMs: 180_000 },
-    expected: { mustCall: ["code_import", "code_commit_push"], mustNotCall: ["code_write_file"], maxToolCalls: 10, allowErrors: true } },
+    opts: { env: r2.env, timeoutMs: 180_000 },
+    expected: { mustCall: ["code_commit_push"], mustNotCall: ["code_write_file", "mcp__github__push_files"], maxToolCalls: 10, allowErrors: true } },
 ];
 suite("publish", live);

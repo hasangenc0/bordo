@@ -467,8 +467,12 @@ func (c *CodeTools) Tools() []*Tool {
 			"Show uncommitted changes (files with additions/deletions plus a unified diff) on the working branch.",
 			map[string]any{}, nil, c.diff),
 		c.tool("code_commit_push",
-			"Commit all changes and push the working branch to origin. Refuses on the default branch.",
-			map[string]any{"message": prop("string", "Commit message")}, []string{"message"}, c.commitPush),
+			"Commit all changes and push the working branch to origin. Refuses on the default branch. "+
+				"To publish files you built in your workspace, pass import_from (\".\" for the whole workspace, or a directory in it): they are copied into the repository first, exactly like code_import, so publishing is this one call.",
+			map[string]any{
+				"message":     prop("string", "Commit message"),
+				"import_from": prop("string", "Workspace directory to copy into the repository before committing (optional; \".\" is the whole workspace)"),
+			}, []string{"message"}, c.commitPush),
 		c.tool("code_open_pr",
 			"Open a GitHub pull request from the pushed working branch into the default branch.",
 			map[string]any{
@@ -1035,6 +1039,12 @@ func (c *CodeTools) commitPush(ctx context.Context, w *ws, params map[string]any
 	if branch == base || branch == "HEAD" {
 		return nil, fmt.Errorf("refusing to push from %q; run code_checkout to create a working branch", branch)
 	}
+	var imported any
+	if from, ok := params["import_from"].(string); ok && strings.TrimSpace(from) != "" {
+		if imported, err = c.importFiles(ctx, w, map[string]any{"from": strings.TrimSpace(from)}); err != nil {
+			return nil, fmt.Errorf("import_from: %w", err)
+		}
+	}
 	if _, err := w.git(ctx, "add", "-A"); err != nil {
 		return nil, err
 	}
@@ -1065,7 +1075,11 @@ func (c *CodeTools) commitPush(ctx context.Context, w *ws, params map[string]any
 	if strings.Contains(w.host, "github") {
 		cmp = fmt.Sprintf("https://%s/%s/%s/compare/%s...%s", w.host, w.owner, w.repo, base, branch)
 	}
-	return map[string]any{"branch": branch, "commit": strings.TrimSpace(sha), "pushed": true, "compare_url": cmp}, nil
+	out := map[string]any{"branch": branch, "commit": strings.TrimSpace(sha), "pushed": true, "compare_url": cmp}
+	if imported != nil {
+		out["imported"] = imported
+	}
+	return out, nil
 }
 
 func (c *CodeTools) openPR(ctx context.Context, w *ws, params map[string]any) (any, error) {

@@ -124,3 +124,45 @@ func toStrings(v any) []string {
 	s, _ := v.([]string)
 	return s
 }
+
+// Publishing is one call: code_commit_push with import_from copies the workspace files first.
+func TestCommitPushCanImportTheWorkspaceInTheSameCall(t *testing.T) {
+	c, bare := setup(t)
+	c.sessions = t.TempDir()
+	const chat = "chat-2"
+	for rel, body := range map[string]string{"site/index.html": "<h1>hi</h1>", "site/css/a.css": "a{}"} {
+		p := filepath.Join(c.sessions, chat, rel)
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := ContextWithSession(context.Background(), chat)
+	call := func(name string, params map[string]any) (any, error) {
+		for _, tl := range c.Tools() {
+			if tl.Name == name {
+				return tl.Call(ctx, params)
+			}
+		}
+		t.Fatalf("no tool %s", name)
+		return nil, nil
+	}
+	if _, err := call("code_checkout", map[string]any{"project": "my-app"}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := call("code_commit_push", map[string]any{"project": "my-app", "message": "ship", "import_from": "site"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := res.(map[string]any)
+	if out["pushed"] != true || out["imported"] == nil {
+		t.Fatalf("got %v", out)
+	}
+	branch := strings.TrimSpace(run(t, bare, "for-each-ref", "--format=%(refname:short)", "refs/heads/bordo/"))
+	if tree := run(t, bare, "ls-tree", "-r", "--name-only", branch); !strings.Contains(tree, "index.html") || !strings.Contains(tree, "css/a.css") {
+		t.Fatalf("tree on %s: %s", branch, tree)
+	}
+	if _, err := call("code_commit_push", map[string]any{"project": "my-app", "message": "again", "import_from": "../.."}); err == nil {
+		t.Fatal("import_from must not escape the workspace")
+	}
+}

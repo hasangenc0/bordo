@@ -36,7 +36,7 @@ func TestStoppedEarlyIgnoresOffersThatWaitOnTheUser(t *testing.T) {
 // every file through code_write_file. Keep the instruction in the prompt.
 func TestPromptSaysHowToPublishWorkspaceFiles(t *testing.T) {
 	p := SystemPrompt(PromptInfo{Now: time.Now(), HasSandbox: true})
-	for _, want := range []string{"code_import", "code_commit_push", "Never read files and pass their content to code_write_file", "push_files"} {
+	for _, want := range []string{"import_from", "code_commit_push", "Never read files and pass their content to code_write_file", "push_files"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("system prompt should mention %q", want)
 		}

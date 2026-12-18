@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -270,6 +271,10 @@ func (s *Server) execTool(r *run) harness.ExecFunc {
 			err := fmt.Errorf("%s is not allowed: this scheduled task is read-only", name)
 			r.emit(WSFrame{Type: "tool_result", ToolName: name, Error: err.Error()})
 			return nil, err
+		}
+		if msg := bulkPushGuard(name, input); msg != "" {
+			r.emit(WSFrame{Type: "tool_result", ToolName: name, Error: msg})
+			return nil, errors.New(msg)
 		}
 		tainted := r.tainted.Load()
 		approvalText := ""
