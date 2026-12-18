@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -181,5 +182,24 @@ func TestAutoCompactCanBeTurnedOff(t *testing.T) {
 	send(t, c, map[string]any{"type": "message", "content": "go on"})
 	if fs := frames(t, c, "done"); hasFrame(fs, "message", "Compacted") {
 		t.Fatalf("auto compact is off: %v", fs)
+	}
+}
+
+func TestCommandsEndpointListsWhatTheAgentUnderstands(t *testing.T) {
+	rec := httptest.NewRecorder()
+	(&Server{}).handleCommands(rec, httptest.NewRequest("GET", "/commands", nil))
+	var out struct {
+		Commands []SlashCommand `json:"commands"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Commands) == 0 {
+		t.Fatalf("%v %s", err, rec.Body.String())
+	}
+	for _, c := range out.Commands {
+		if _, _, ok := slashCommand("/" + c.Name); !ok || c.Description == "" {
+			t.Errorf("command %+v is not usable", c)
+		}
+	}
+	if out.Commands[0].Name != "compact" {
+		t.Errorf("got %+v", out.Commands)
 	}
 }

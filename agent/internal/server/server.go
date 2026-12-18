@@ -194,6 +194,7 @@ func Run(ctx context.Context, cfg Config) error {
 	s.router.Post("/mcp/tools/{name}", s.handleCallTool)
 
 	// Chat persistence routes
+	s.router.Get("/commands", s.handleCommands)
 	s.router.Get("/chats", s.handleListChats)
 	s.router.Post("/chats", s.handleCreateChat)
 	s.router.Get("/chats/{id}", s.handleGetChat)

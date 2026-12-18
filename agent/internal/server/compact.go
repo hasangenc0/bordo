@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -25,6 +26,22 @@ func autoCompactTokens() int {
 		return n
 	}
 	return defaultAutoCompactTokens
+}
+
+// SlashCommand is a command the chat understands when a message starts with "/". The apps list
+// these as the user types a slash, so they offer only what this agent supports.
+type SlashCommand struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Hint        string `json:"hint,omitempty"` // what may follow the name, shown after it
+}
+
+var slashCommands = []SlashCommand{
+	{Name: "compact", Description: "Summarise the conversation so far to free up context", Hint: "[what to keep]"},
+}
+
+func (s *Server) handleCommands(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"commands": slashCommands})
 }
 
 // slashCommand parses "/compact keep the deploy details" into ("compact", "keep the deploy details").
