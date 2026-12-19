@@ -26,7 +26,7 @@ const (
 	// appOrigin is where the tunnel connector (a container) reaches apps on the same machine.
 	appOriginPrefix = "http://host.docker.internal:"
 	cfMissingToken  = "Cloudflare is not connected yet. Create an API token at dash.cloudflare.com/profile/api-tokens " +
-		"with the permissions Account > Cloudflare Tunnel > Edit and Zone > DNS > Edit (for the domain's zone), " +
+		"with the permissions Account > Cloudflare Tunnel > Edit, Zone > DNS > Edit and Zone > Zone > Read, " +
 		"then store it with: bordo secrets set CLOUDFLARE_API_TOKEN, and restart the agent"
 )
 
@@ -433,4 +433,62 @@ func domainListTool(cf *cfClient) *Tool {
 			return map[string]any{"hostnames": out}, nil
 		},
 	}
+}
+
+// publishedApps maps each app NodePort to the public hostnames the tunnel serves it on. It finds the
+// account from the zones the token can see, so it needs no extra setting.
+func (c *cfClient) publishedApps(ctx context.Context) (map[int][]string, error) {
+	var zones []cfZone
+	if err := c.do(ctx, http.MethodGet, "/zones?per_page=50", nil, &zones); err != nil {
+		return nil, err
+	}
+	if len(zones) == 0 {
+		return nil, errors.New("no domains on this Cloudflare account")
+	}
+	account := zones[0].Account.ID
+	tunnel, err := c.tunnelID(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	_, rules, err := c.getConfig(ctx, account, tunnel)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int][]string{}
+	for _, r := range rules {
+		if r.hostname() == "" || !strings.HasPrefix(r.service(), appOriginPrefix) {
+			continue
+		}
+		var port int
+		if _, err := fmt.Sscanf(strings.TrimPrefix(r.service(), appOriginPrefix), "%d", &port); err == nil && port > 0 {
+			out[port] = append(out[port], r.hostname())
+		}
+	}
+	return out, nil
+}
+
+// withPublicURLs adds "public_urls" to an app_endpoints response when Cloudflare is connected. It is
+// best effort: without a token, or when Cloudflare does not answer, the response is returned as is.
+func withPublicURLs(ctx context.Context, raw json.RawMessage, cf *cfClient) any {
+	if cf == nil || cf.token == "" {
+		return raw
+	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	apps, err := cf.publishedApps(ctx)
+	if err != nil || len(apps) == 0 {
+		return raw
+	}
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil {
+		return raw
+	}
+	var urls []map[string]any
+	for port, hosts := range apps {
+		for _, h := range hosts {
+			urls = append(urls, map[string]any{"url": "https://" + h, "node_port": port})
+		}
+	}
+	m["public_urls"] = urls
+	return m
 }

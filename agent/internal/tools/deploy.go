@@ -161,12 +161,13 @@ func rollbackTool(cp *CPClient) *Tool {
 	}
 }
 
-func appEndpointsTool(cp *CPClient) *Tool {
+func appEndpointsTool(cp *CPClient, cf *cfClient) *Tool {
 	return &Tool{
 		Name: "app_endpoints",
 		Description: "Show what is actually running in a region as reported by its in-cluster reconciler: services with their assigned nodePorts " +
 			"and each pod's state (ready, ImagePullBackOff, CrashLoopBackOff... with the container's waiting message, e.g. the registry error) plus pull_secret, which says whether the private-image pull secret was shipped (NOT shipped means the GitHub login is missing or expired). Use after a deploy to find the nodePort and to tell 'applied' from 'serving'. " +
-			"The public URL is http://<region-host-ip>:<node_port>; the control plane does not know the host IP, so ask the user for it if it is not already known.",
+			"When an app has been published on a domain, `public_urls` lists its https hostnames with the node_port they serve: give the user THAT url, never the ip:port. " +
+			"Without one, the URL is http://<region-host-ip>:<node_port>; the control plane does not know the host IP, so ask the user for it if it is not already known.",
 		Schema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -178,7 +179,11 @@ func appEndpointsTool(cp *CPClient) *Tool {
 			if region, _ := params["region"].(string); region != "" {
 				path += "?region=" + region
 			}
-			return cp.Get(ctx, path)
+			raw, err := cp.Get(ctx, path)
+			if err != nil {
+				return nil, err
+			}
+			return withPublicURLs(ctx, raw, cf), nil
 		},
 	}
 }

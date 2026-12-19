@@ -6,6 +6,7 @@ import "os"
 // NewBordoToolRegistry creates and registers all Bordo MCP tools.
 func NewBordoToolRegistry(cp *CPClient) *ToolRegistry {
 	r := NewToolRegistry()
+	cf := newCFClient(os.Getenv("CLOUDFLARE_API_TOKEN"))
 
 	r.Register(PingTool())
 
@@ -34,12 +35,11 @@ func NewBordoToolRegistry(cp *CPClient) *ToolRegistry {
 	r.Register(deployLogsTool(cp))
 	r.Register(rollbackTool(cp))
 	r.Register(deployWaitTool(cp))
-	r.Register(appEndpointsTool(cp))
+	r.Register(appEndpointsTool(cp, cf))
 	r.Register(appProbeTool(cp))
 	r.Register(httpFetchTool())
 
 	// Public hostnames through the platform's Cloudflare Tunnel
-	cf := newCFClient(os.Getenv("CLOUDFLARE_API_TOKEN"))
 	r.Register(domainPublishTool(cp, cf))
 	r.Register(domainUnpublishTool(cf))
 	r.Register(domainListTool(cf))

@@ -43,7 +43,7 @@ func newFakeCF(t *testing.T) (*fakeCF, *cfClient) {
 		p := r.URL.Path
 		switch {
 		case p == "/zones":
-			if r.URL.Query().Get("name") == "example.com" {
+			if n := r.URL.Query().Get("name"); n == "example.com" || n == "" {
 				ok(w, []any{map[string]any{"id": "z1", "name": "example.com", "account": map[string]any{"id": "acc"}}})
 			} else {
 				ok(w, []any{})
@@ -231,5 +231,29 @@ func TestDomainPublishNeedsApproval(t *testing.T) {
 	}
 	if tl := r.Get("domain_list"); tl == nil || tl.ApprovalSummary != nil {
 		t.Error("domain_list is read-only")
+	}
+}
+
+func TestAppEndpointsAddsPublicURLs(t *testing.T) {
+	_, c := newFakeCF(t)
+	cp := fakeCP(t)
+	out, err := appEndpointsTool(cp, c).Call(context.Background(), map[string]any{"region": "eu-central"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(out)
+	if !strings.Contains(string(b), `"url":"https://catra.example.com"`) || !strings.Contains(string(b), `"node_port":30617`) {
+		t.Errorf("public_urls missing: %s", b)
+	}
+	if strings.Contains(string(b), "bordo.example.com") {
+		t.Errorf("Bordo's own hostnames are not apps: %s", b)
+	}
+	// No Cloudflare connection: the reconciler's answer comes back untouched.
+	out, err = appEndpointsTool(cp, newCFClient("")).Call(context.Background(), map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out.(json.RawMessage)), "public_urls") {
+		t.Error("no token, no public_urls")
 	}
 }
