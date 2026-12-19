@@ -1,6 +1,8 @@
 // Package tools implements the full Bordo MCP tool surface.
 package tools
 
+import "os"
+
 // NewBordoToolRegistry creates and registers all Bordo MCP tools.
 func NewBordoToolRegistry(cp *CPClient) *ToolRegistry {
 	r := NewToolRegistry()
@@ -35,6 +37,12 @@ func NewBordoToolRegistry(cp *CPClient) *ToolRegistry {
 	r.Register(appEndpointsTool(cp))
 	r.Register(appProbeTool(cp))
 	r.Register(httpFetchTool())
+
+	// Public hostnames through the platform's Cloudflare Tunnel
+	cf := newCFClient(os.Getenv("CLOUDFLARE_API_TOKEN"))
+	r.Register(domainPublishTool(cp, cf))
+	r.Register(domainUnpublishTool(cf))
+	r.Register(domainListTool(cf))
 
 	// Observe tools
 	r.Register(metricsQueryTool(cp))

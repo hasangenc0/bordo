@@ -45,6 +45,7 @@ var (
 		{"ANTHROPIC_API_KEY", "/agent"},
 		{"DEEPSEEK_API_KEY", "/agent"},
 		{"CLOUDFLARE_TUNNEL_TOKEN", "/cloudflared"},
+		{"CLOUDFLARE_API_TOKEN", "/cloudflare"},
 		{"BORDO_CF_ACCESS_CLIENT_ID", "/access"},
 		{"BORDO_CF_ACCESS_CLIENT_SECRET", "/access"},
 	}

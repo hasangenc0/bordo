@@ -54,9 +54,10 @@ func appProbeTool(cp *CPClient) *Tool {
 	}
 }
 
-// probeTarget builds the URL to probe from a /v1/fleet/workloads response, allowing only
-// a reported (host, nodePort) pair.
-func probeTarget(workloads []byte, region string, port int, path string) (string, error) {
+// reportedEndpoint finds the (host, nodePort) a region's reconciler reported in a /v1/fleet/workloads
+// response. Only a reported pair is returned, so callers cannot be pointed at arbitrary addresses.
+// port 0 means "the region's only nodePort".
+func reportedEndpoint(workloads []byte, region string, port int) (string, int, error) {
 	var resp struct {
 		Regions []struct {
 			Region   string `json:"region"`
@@ -67,14 +68,11 @@ func probeTarget(workloads []byte, region string, port int, path string) (string
 		} `json:"regions"`
 	}
 	if err := json.Unmarshal(workloads, &resp); err != nil {
-		return "", err
+		return "", 0, err
 	}
 	for _, r := range resp.Regions {
 		if r.Region != region {
 			continue
-		}
-		if r.HostAddr == "" {
-			return "", fmt.Errorf("region %q has no known public host: ask the user for it and save it with region_set_host", region)
 		}
 		var ports []int
 		for _, s := range r.Services {
@@ -82,7 +80,7 @@ func probeTarget(workloads []byte, region string, port int, path string) (string
 		}
 		if port == 0 {
 			if len(ports) != 1 {
-				return "", fmt.Errorf("region %q reports nodePorts %v: pass node_port", region, ports)
+				return "", 0, fmt.Errorf("region %q reports nodePorts %v: pass node_port", region, ports)
 			}
 			port = ports[0]
 		}
@@ -91,21 +89,34 @@ func probeTarget(workloads []byte, region string, port int, path string) (string
 			ok = ok || p == port
 		}
 		if !ok {
-			return "", fmt.Errorf("nodePort %d is not reported for region %q (reported: %v)", port, region, ports)
+			return "", 0, fmt.Errorf("nodePort %d is not reported for region %q (reported: %v)", port, region, ports)
 		}
-		if path == "" {
-			path = "/"
-		}
-		if !strings.HasPrefix(path, "/") {
-			path = "/" + path
-		}
-		u := url.URL{Scheme: "http", Host: fmt.Sprintf("%s:%d", r.HostAddr, port)}
-		if strings.Contains(r.HostAddr, ":") { // IPv6
-			u.Host = fmt.Sprintf("[%s]:%d", r.HostAddr, port)
-		}
-		return u.String() + path, nil
+		return r.HostAddr, port, nil
 	}
-	return "", fmt.Errorf("region %q has not reported workloads yet (the reconciler reports about every 30s)", region)
+	return "", 0, fmt.Errorf("region %q has not reported workloads yet (the reconciler reports about every 30s)", region)
+}
+
+// probeTarget builds the URL to probe from a /v1/fleet/workloads response, allowing only
+// a reported (host, nodePort) pair.
+func probeTarget(workloads []byte, region string, port int, path string) (string, error) {
+	host, port, err := reportedEndpoint(workloads, region, port)
+	if err != nil {
+		return "", err
+	}
+	if host == "" {
+		return "", fmt.Errorf("region %q has no known public host: ask the user for it and save it with region_set_host", region)
+	}
+	if path == "" {
+		path = "/"
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	u := url.URL{Scheme: "http", Host: fmt.Sprintf("%s:%d", host, port)}
+	if strings.Contains(host, ":") { // IPv6
+		u.Host = fmt.Sprintf("[%s]:%d", host, port)
+	}
+	return u.String() + path, nil
 }
 
 func probeGet(ctx context.Context, c *http.Client, target string) (any, error) {
