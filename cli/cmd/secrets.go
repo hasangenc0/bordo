@@ -14,6 +14,7 @@ import (
 
 	"github.com/hasangenc0/bordo/cli/internal/config"
 	"github.com/hasangenc0/bordo/cli/internal/infisical"
+	"github.com/hasangenc0/bordo/cli/internal/localvault"
 	"github.com/spf13/cobra"
 )
 
@@ -61,21 +62,28 @@ const (
 func SecretsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "secrets",
-		Short: "Manage the platform's secrets in Infisical (replaces the .env file)",
-		Long: `Bordo keeps its secrets (service tokens, console password, model and Cloudflare keys) in an
-Infisical project. Each container fetches only its own at start. The one secret on this machine is
-the Infisical machine-identity client secret, in <dir>/secrets/infisical_client_secret (mode 0400).
+		Short: "Manage the platform's secrets (replaces the .env file)",
+		Long: `Bordo keeps its secrets (service tokens, console password, model and Cloudflare keys) out of
+plain files. SECRETS_BACKEND in <dir>/bordo.conf chooses where:
+
+  local      (default for new installs) an AES-256-GCM encrypted file <dir>/secrets/vault.enc, opened
+             with the master key <dir>/secrets/vault.key (mode 0400). No account, nothing to type.
+  infisical  an Infisical project (for teams). Each container fetches only its own secrets at start.
+             The one secret on this machine is the machine-identity client secret in
+             <dir>/secrets/infisical_client_secret (mode 0400).
+
 Everything else on disk (<dir>/bordo.conf) is non-secret.
 
-  bordo secrets init       # one time: create folders, generate tokens, write bordo.conf
-  bordo secrets status     # check the identity can log in and the required secrets exist
+  bordo secrets init       # one time: generate tokens, write bordo.conf (local needs no input)
+  bordo secrets status     # check the required secrets exist (never prints values)
   bordo secrets set NAME   # store or replace a secret (value from stdin)
   bordo secrets import-env # move an old .env file into Infisical
+  bordo secrets migrate    # copy Infisical secrets into the local store
 
-Use two machine identities: one that can write (used by init, set and import-env) and a read-only
-one for the running platform (--runtime-client-id).`,
+With Infisical use two machine identities: one that can write (used by init, set and import-env)
+and a read-only one for the running platform (--runtime-client-id).`,
 	}
-	cmd.AddCommand(secretsInitCmd(), secretsSetCmd(), secretsGetCmd(), secretsStatusCmd(), secretsImportEnvCmd())
+	cmd.AddCommand(secretsInitCmd(), secretsSetCmd(), secretsGetCmd(), secretsStatusCmd(), secretsImportEnvCmd(), secretsMigrateCmd())
 	return cmd
 }
 
@@ -85,6 +93,9 @@ var secretKeyRe = regexp.MustCompile(`(?i)(SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY
 
 // isSecretKey reports names that must never be written to bordo.conf.
 func isSecretKey(name string) bool {
+	if name == confBackend {
+		return false // a choice of backend, not a secret, although the name contains SECRET
+	}
 	if _, ok := secretPaths[name]; ok {
 		return true
 	}
@@ -140,7 +151,7 @@ func mergeConf(path string, updates map[string]string) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	} else {
-		lines = []string{"# Bordo platform settings. Non-secret only: secrets live in Infisical (bordo secrets)."}
+		lines = []string{"# Bordo platform settings. Non-secret only: secrets live in the local encrypted store or Infisical (bordo secrets)."}
 	}
 	done := map[string]bool{}
 	for i, line := range lines {
@@ -343,10 +354,17 @@ type initOpts struct {
 
 func secretsInitCmd() *cobra.Command {
 	var o initOpts
+	var backendFlag string
 	cmd := &cobra.Command{
 		Use:   "init",
-		Short: "Set up the Infisical project: folders, generated tokens, bordo.conf, bootstrap secret",
-		Long: `Creates the folders (/shared /console /agent /cloudflared /access), generates BORDO_INTERNAL_TOKEN,
+		Short: "Set up secrets: generated tokens, bordo.conf and the local store (or the Infisical project)",
+		Long: `Without any Infisical flag this uses the local backend: it creates the master key and the encrypted
+store, generates BORDO_INTERNAL_TOKEN, BORDO_AGENT_TOKEN, BORDO_SUPERVISOR_TOKEN and
+BORDO_CONSOLE_PASSWORD when they do not exist yet, and writes <dir>/bordo.conf. It asks nothing and
+needs no account. Running it again keeps every existing value. --backend infisical (or any
+Infisical flag, or an existing Infisical bordo.conf) selects the Infisical flow described below.
+
+Infisical backend. Creates the folders (/shared /console /agent /cloudflared /access), generates BORDO_INTERNAL_TOKEN,
 BORDO_AGENT_TOKEN and BORDO_CONSOLE_PASSWORD when they do not exist yet, writes <dir>/bordo.conf
 (non-secret) and stores the runtime identity's client secret in <dir>/secrets/infisical_client_secret.
 
@@ -377,11 +395,20 @@ Client secrets are never taken from the command line: use a file, or - to read s
 			if o.RuntimeFile == "" {
 				o.RuntimeFile = os.Getenv(runtimeFileEnv)
 			}
-			return runSecretsInitCmd(ctxOf(cmd), o, cmd.InOrStdin(), cmd.OutOrStdout(), isInteractive() && cmd.InOrStdin() == os.Stdin)
+			interactive := isInteractive() && cmd.InOrStdin() == os.Stdin
+			backend, err := initBackend(backendFlag, o)
+			if err != nil {
+				return err
+			}
+			if backend == backendLocal {
+				return runLocalInitCmd(ctxOf(cmd), o, cmd.InOrStdin(), cmd.OutOrStdout(), interactive)
+			}
+			return runSecretsInitCmd(ctxOf(cmd), o, cmd.InOrStdin(), cmd.OutOrStdout(), interactive)
 		},
 	}
 	f := cmd.Flags()
 	f.StringVar(&o.Dir, "dir", "", "platform directory (default ~/.bordo/deploy)")
+	f.StringVar(&backendFlag, "backend", "", "local (default for new installs) or infisical")
 	f.StringVar(&o.SiteURL, "site-url", "", "Infisical URL (default "+infisical.DefaultSiteURL+"; EU or self-hosted: your own)")
 	f.StringVar(&o.ProjectID, "project-id", "", "Infisical project id")
 	f.StringVar(&o.Environment, "environment", "", "environment slug (default prod)")
@@ -666,7 +693,7 @@ func runSecretsInit(ctx context.Context, o initOpts, stdin io.Reader, out io.Wri
 	if err := os.MkdirAll(o.Dir, 0o700); err != nil {
 		return fmt.Errorf("creating %s: %w", o.Dir, err)
 	}
-	conf := map[string]string{confSiteURL: client.SiteURL, confProjectID: project, confEnvironment: env, confClientID: runtimeID}
+	conf := map[string]string{confBackend: backendInfisical, confSiteURL: client.SiteURL, confProjectID: project, confEnvironment: env, confClientID: runtimeID}
 	// Settings from the legacy file and the usual port defaults fill gaps only: a value already in
 	// bordo.conf stays, and the INFISICAL_* keys above are never touched by them.
 	existing, _ := readConf(confPath(o.Dir))
@@ -742,6 +769,9 @@ identity is read-only.
 func stdinIsTerminal() bool { return isTerminal(os.Stdin) }
 
 func runSecretsSet(ctx context.Context, dir, name, pathFlag, fromFile, clientID, secretFile string, stdin io.Reader, out io.Writer, stdinTTY bool) error {
+	if backendOf(dir) == backendLocal {
+		return runLocalSet(dir, name, pathFlag, fromFile, stdin, out, stdinTTY)
+	}
 	path, err := secretPathFor(name, pathFlag)
 	if err != nil {
 		return err
@@ -805,6 +835,9 @@ func secretsGetCmd() *cobra.Command {
 			if dir == "" {
 				dir = platformDir()
 			}
+			if backendOf(dir) == backendLocal {
+				return runLocalGet(dir, args[0], path, cmd.OutOrStdout())
+			}
 			p, err := secretPathFor(args[0], path)
 			if err != nil {
 				return err
@@ -849,6 +882,9 @@ func secretsStatusCmd() *cobra.Command {
 }
 
 func runSecretsStatus(ctx context.Context, dir string, stdin io.Reader, out io.Writer) error {
+	if backendOf(dir) == backendLocal {
+		return runLocalStatus(dir, out)
+	}
 	s, err := openSession(ctx, dir, "", "", stdin)
 	if err != nil {
 		return err
@@ -1051,6 +1087,14 @@ func runSecretsImportEnv(ctx context.Context, dir, file, clientID, secretFile st
 // requireConf checks that dir holds a bordo.conf and the bootstrap secret, with a message that says
 // what to do. It also points at a legacy .env.
 func requireConf(dir string) error {
+	if backendOf(dir) == backendLocal && fileExists(confPath(dir)) {
+		sp, kp := localvault.Paths(dir)
+		if fileExists(sp) && fileExists(kp) {
+			return nil
+		}
+		return fmt.Errorf("the local secrets store is incomplete in %s (needs %s and %s).\nRun 'bordo secrets init' (it keeps existing values), or restore the files from a backup.",
+			dir, filepath.Join("secrets", localvault.StoreFile), filepath.Join("secrets", localvault.KeyFile))
+	}
 	_, errConf := os.Stat(confPath(dir))
 	_, errSec := os.Stat(clientSecretPath(dir))
 	if errConf == nil && errSec == nil {
@@ -1063,7 +1107,7 @@ func requireConf(dir string) error {
 			"Then run 'bordo upgrade' (or 'bordo platform up'). Details: docs/guides/secrets.md.", legacy, missingList(errConf, errSec))
 	}
 	return fmt.Errorf("secrets are not set up in %s (missing %s).\n"+
-		"Run 'bordo secrets init' first (it asks for your Infisical project and identities; see docs/guides/secrets.md), then 'bordo platform install' or 'bordo upgrade'.",
+		"Run 'bordo secrets init' first (no account needed; Infisical is optional, see docs/guides/secrets.md), then 'bordo platform install' or 'bordo upgrade'.",
 		dir, missingList(errConf, errSec))
 }
 
