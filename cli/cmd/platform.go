@@ -534,6 +534,17 @@ func platformPasswordCmd() *cobra.Command {
 
 // consolePassword reads the web console password from Infisical.
 func consolePassword(ctx context.Context, dir string, stdin io.Reader) (string, error) {
+	if backendOf(dir) == backendLocal {
+		st, _, err := openLocal(dir, false)
+		if err != nil {
+			return "", err
+		}
+		pw, ok := st.Get(secretPaths["BORDO_CONSOLE_PASSWORD"], "BORDO_CONSOLE_PASSWORD")
+		if !ok || pw == "" {
+			return "", errors.New("BORDO_CONSOLE_PASSWORD is not set: run 'bordo secrets init'")
+		}
+		return pw, nil
+	}
 	s, err := openSession(ctx, dir, "", "", stdin)
 	if err != nil {
 		return "", err
