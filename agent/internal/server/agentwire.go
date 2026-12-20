@@ -35,7 +35,7 @@ var readOnlyTools = map[string]bool{
 	"deploy_list": true, "deploy_status": true, "deploy_group_status": true, "deploy_logs": true, "deploy_wait": true,
 	"app_endpoints": true, "app_probe": true, "metrics_query": true, "logs_query": true,
 	"region_list": true, "region_health": true, "fleet_overview": true, "autodeploy_status": true,
-	"code_read_file": true, "code_list_files": true, "code_search": true, "code_diff": true, "code_pr_status": true,
+	"system_health": true, "code_read_file": true, "code_list_files": true, "code_search": true, "code_diff": true, "code_pr_status": true,
 }
 
 func isMCPTool(name string) bool { return strings.HasPrefix(name, "mcp__") }

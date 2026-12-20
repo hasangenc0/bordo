@@ -16,6 +16,7 @@ import (
 	"github.com/hasangenc0/bordo/agent/internal/harness"
 	"github.com/hasangenc0/bordo/agent/internal/mcpclient"
 	"github.com/hasangenc0/bordo/agent/internal/schedule"
+	"github.com/hasangenc0/bordo/agent/internal/selfcare"
 	"github.com/hasangenc0/bordo/agent/internal/tools"
 )
 
@@ -32,6 +33,7 @@ func TestReadOnlyToolNamesExistAndNeverGateAnApproval(t *testing.T) {
 	}
 	s.sched = &schedulerState{store: store, running: map[string]bool{}}
 	s.registerScheduleTools()
+	s.registerSelfcareTools(selfcare.New(selfcare.Config{}))
 	for name := range readOnlyTools {
 		tool := s.tools.Get(name)
 		if tool == nil {
