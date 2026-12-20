@@ -138,3 +138,26 @@ func (s *SQLiteStore) Delete(ctx context.Context, projectID, key string) error {
 	}
 	return nil
 }
+
+// Values returns every secret of a project, decrypted. It is for the release path, which turns them
+// into the app's environment; nothing serves it over the API. A value that cannot be decrypted (a
+// rotated key) is left out.
+func (s *SQLiteStore) Values(ctx context.Context, projectID string) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT key, encrypted_value FROM bordo_secrets WHERE project_id = ?`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var k, enc string
+		if err := rows.Scan(&k, &enc); err != nil {
+			return nil, err
+		}
+		if v, err := DecryptAES256GCM(s.key, enc); err == nil {
+			out[k] = v
+		}
+	}
+	return out, rows.Err()
+}

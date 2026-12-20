@@ -18,6 +18,12 @@ import (
 // reconciler can acknowledge which releases it applied (ADR-0006 Phase 2 feedback
 // loop) and the control plane can advance them from reconciling to deployed.
 func DesiredState(ctx context.Context, db *sql.DB, region string) (string, []string, error) {
+	return DesiredStateEnv(ctx, db, region, nil)
+}
+
+// DesiredStateEnv is DesiredState with each project's environment variables (from env) rendered into
+// its manifests.
+func DesiredStateEnv(ctx context.Context, db *sql.DB, region string, env EnvSource) (string, []string, error) {
 	known := knownProjectIDs(ctx, db)
 	rows, err := db.QueryContext(ctx,
 		`SELECT id, project_id, image_tag, strategy, expose, expose_host
@@ -44,7 +50,7 @@ func DesiredState(ctx context.Context, db *sql.DB, region string) (string, []str
 			continue
 		}
 		seen[projectID] = true
-		m, err := renderManifest(projectID, imageTag, strategy, expose, exposeHost)
+		m, err := renderManifestEnv(projectID, imageTag, strategy, expose, exposeHost, loadEnv(ctx, env, projectID))
 		if err != nil {
 			return "", nil, err
 		}

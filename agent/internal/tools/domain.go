@@ -83,7 +83,7 @@ func (c *cfClient) do(ctx context.Context, method, path string, body, out any) e
 			msg = env.Errors[0].Message
 		}
 		if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized {
-			msg += " (the API token may be missing a permission: it needs Cloudflare Tunnel Edit and DNS Edit)"
+			msg += " (the API token may be missing a permission for this action; see the token instructions in the Cloudflare connection message)"
 		}
 		return fmt.Errorf("Cloudflare: %s", msg)
 	}
