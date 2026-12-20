@@ -4,7 +4,11 @@
 # (tokens, passwords, API keys) live in Infisical, and the one credential that unlocks them is the
 # file secrets/infisical_client_secret (mode 0400). See docs/guides/secrets.md.
 
-# ── Infisical (required) ─────────────────────────────────────────────────────
+# ── Secrets backend ──────────────────────────────────────────────────────────
+# local (default for new installs): an encrypted file, no account. infisical: for teams, see below.
+# SECRETS_BACKEND=local
+
+# ── Infisical (only with SECRETS_BACKEND=infisical) ──────────────────────────────────────────────────────────────────────
 # INFISICAL_PROJECT_ID=
 # INFISICAL_CLIENT_ID=            # the machine identity's client id (not secret)
 # INFISICAL_ENVIRONMENT=prod
