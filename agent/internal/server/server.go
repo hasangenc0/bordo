@@ -27,6 +27,7 @@ import (
 	"github.com/hasangenc0/bordo/agent/internal/harness"
 	"github.com/hasangenc0/bordo/agent/internal/mcpclient"
 	"github.com/hasangenc0/bordo/agent/internal/push"
+	"github.com/hasangenc0/bordo/agent/internal/selfcare"
 	"github.com/hasangenc0/bordo/agent/internal/tools"
 )
 
@@ -65,6 +66,7 @@ type Server struct {
 	integ *integrations
 	ops   *ops
 	sched *schedulerState
+	care  *selfcare.Service
 
 	// Lazy LLM-config refresh: the agent may start before 'bordo setup'
 	// stores the key, and the key can change later. These let handleChat
@@ -148,6 +150,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	s.ops = newOps(s)
 	s.initSchedules(ctx)
+	s.initSelfcare(ctx)
 	go s.mcp.Start(ctx)
 	defer s.mcp.Close()
 

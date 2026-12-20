@@ -66,11 +66,12 @@ func newOps(s *Server) *ops {
 	}}
 }
 
-// routes registers /ops/status, /ops/restart and /ops/secrets on r.
+// routes registers /ops/status, /ops/restart, /ops/secrets and /ops/health on r.
 func (o *ops) routes(r chi.Router) {
 	r.Get("/ops/status", o.handleStatus)
 	r.Post("/ops/restart", o.handleRestart)
 	r.Get("/ops/secrets", o.handleSecrets)
+	r.Get("/ops/health", o.handleHealth)
 }
 
 // opsSupervisorConn is where and how to reach the supervisor; ok is false when it is not configured.
