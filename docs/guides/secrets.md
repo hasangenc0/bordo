@@ -1,41 +1,4 @@
-# Secrets: local store by default, Infisical for teams (no .env)
-
-Bordo keeps **no `.env` file with secrets**. `SECRETS_BACKEND` in `bordo.conf` picks where they live:
-
-| Backend | Needs | Where the secrets are |
-|---|---|---|
-| `local` (default for new installs) | nothing: no account, no questions | `secrets/vault.enc`, AES-256-GCM, mode 0600; opened with the random master key `secrets/vault.key`, mode 0400 |
-| `infisical` | an Infisical project and machine identity | the Infisical project (the rest of this page) |
-
-An existing install that already has Infisical settings keeps `infisical`; nothing moves unless you ask.
-
-## Local backend (zero accounts)
-
-    bordo secrets init      # generates the master key, the service tokens and the console password
-    bordo secrets status    # which secrets exist (names only, never values)
-    printf '%s' "$KEY" | bordo secrets set ANTHROPIC_API_KEY
-    bordo secrets get BORDO_CONSOLE_PASSWORD
-
-`init` asks nothing and is safe to repeat: existing values are kept (`--rotate` replaces the internal and agent
-tokens). Back up `secrets/vault.key`: without it the store cannot be read, and `init` refuses to create a new
-key next to an existing store so it can never silently orphan your secrets. Every write replaces the file
-atomically; tampering or the wrong key makes the store unreadable rather than returning wrong values.
-
-Honest limit: this is encryption at rest with the key on the same host, so root on the server can read
-everything, as with the Infisical bootstrap secret. What it removes is plaintext secrets in the store file, in
-backups of it, in `docker compose config`, `docker inspect` and shell history.
-
-How a container gets its secrets: `bordo-entrypoint` runs `bordo-secrets-env`, which opens the store with the
-key (both mounted as Compose file secrets `bordo_vault` and `bordo_vault_key`), reads the service's own
-`service.env.schema` to learn which variables it may have, exports only those and starts the service. The
-schemas are shared with the Infisical backend, so both deliver identical variables. A missing store, key or
-required secret stops the container.
-
-Moving from Infisical: `bordo secrets migrate` copies every known secret into the local store (nothing is
-deleted from Infisical, nothing printed); `bordo secrets migrate --activate` also sets `SECRETS_BACKEND=local`.
-Going back is one line in `bordo.conf`.
-
-## Infisical backend
+# Secrets: Varlock and Infisical (no .env)
 
 Bordo keeps **no `.env` file with secrets**. Service tokens, the console password and API keys live in
 an [Infisical](https://infisical.com) project. Each container starts under
