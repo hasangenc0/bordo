@@ -1,0 +1,44 @@
+#!/bin/sh
+# Bordo first-boot bootstrap. Safe to re-run: it stops early once it has finished once.
+set -eu
+exec >>/var/log/bordo-bootstrap.log 2>&1
+echo "bordo bootstrap: started $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+export HOME=/root
+mkdir -p /var/lib/bordo
+if [ -f /var/lib/bordo/provisioned ]; then
+  echo "bordo bootstrap: already done"
+  exit 0
+fi
+
+set -a
+. /etc/bordo/bootstrap.env
+set +a
+
+# 1. Docker
+if ! command -v docker >/dev/null 2>&1; then
+  curl -fsSL https://get.docker.com | sh
+fi
+systemctl enable --now docker
+
+# 2. The bordo CLI
+curl -fsSL https://raw.githubusercontent.com/hasangenc0/bordo/master/install-cli.sh \
+  | BORDO_INSTALL_DIR=/usr/local/bin{{if .P.CLIVersion}} BORDO_VERSION={{.P.CLIVersion}}{{end}} sh
+
+# 3. >>> SECRETS STEP (replaceable) >>>
+# Creates the stack's secrets and bordo.conf without any account or browser login.
+{{.SecretsStep}}
+# <<< SECRETS STEP <<<
+{{if .P.PairBootstrapHash}}
+# 4. Let the first phone pair: the agent is handed only the hash of the code.
+echo "BORDO_PAIR_BOOTSTRAP_HASH=${BORDO_PAIR_BOOTSTRAP_HASH}" >> "$HOME/.bordo/deploy/bordo.conf"
+{{end}}
+# 5. Bring the stack up
+bordo platform install
+bordo platform up
+{{if .P.DeepSeekKey}}
+# 6. Finish first-run setup non-interactively
+bordo setup --skip-github --deepseek-key "${DEEPSEEK_API_KEY}"
+{{end}}
+touch /var/lib/bordo/provisioned
+echo "bordo bootstrap: finished $(date -u +%Y-%m-%dT%H:%M:%SZ)"
