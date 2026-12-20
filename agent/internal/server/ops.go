@@ -72,6 +72,7 @@ func (o *ops) routes(r chi.Router) {
 	r.Post("/ops/restart", o.handleRestart)
 	r.Get("/ops/secrets", o.handleSecrets)
 	r.Get("/ops/health", o.handleHealth)
+	o.updateRoutes(r)
 }
 
 // opsSupervisorConn is where and how to reach the supervisor; ok is false when it is not configured.
