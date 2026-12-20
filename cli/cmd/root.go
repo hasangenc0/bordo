@@ -71,6 +71,8 @@ func Root() *cobra.Command {
 		McpCmd(),
 		PlatformCmd(),
 		UpgradeCmd(),
+		ProvisionCmd(),
+		PairCmd(),
 	)
 
 	return root
