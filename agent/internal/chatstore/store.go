@@ -20,6 +20,9 @@ type ChatSession struct {
 	Title     string    `json:"title"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// ParentID is the chat whose agent started this one as a sub-agent; empty for ordinary chats.
+	// Clients group children under their parent with it.
+	ParentID string `json:"parent_id,omitempty"`
 }
 
 type ChatMessage struct {
@@ -87,6 +90,16 @@ func migrate(db *sql.DB) error {
 			}
 		}
 	}
+	// parent_id links a sub-agent's chat to the chat that spawned it. Older databases get the column
+	// added; every existing chat keeps '' (no parent), so nothing about them changes.
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('chat_sessions') WHERE name = 'parent_id'`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		if _, err := db.Exec(`ALTER TABLE chat_sessions ADD COLUMN parent_id TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -119,9 +132,20 @@ func (s *Store) CreateSession(ctx context.Context, id, title string) error {
 	return err
 }
 
-func (s *Store) ListSessions(ctx context.Context) ([]ChatSession, error) {
+// CreateChildSession is CreateSession for a sub-agent's chat, recording the chat that spawned it.
+func (s *Store) CreateChildSession(ctx context.Context, id, title, parentID string) error {
+	if title == "" {
+		title = "New Chat"
+	}
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO chat_sessions (id, title, parent_id) VALUES (?, ?, ?)`, id, title, parentID)
+	return err
+}
+
+// Children lists the chats spawned directly by parentID, oldest first.
+func (s *Store) Children(ctx context.Context, parentID string) ([]ChatSession, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, title, created_at, updated_at FROM chat_sessions ORDER BY updated_at DESC`)
+		`SELECT id, title, created_at, updated_at, parent_id FROM chat_sessions WHERE parent_id = ? ORDER BY created_at, rowid`, parentID)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +154,28 @@ func (s *Store) ListSessions(ctx context.Context) ([]ChatSession, error) {
 	for rows.Next() {
 		var sess ChatSession
 		var ca, ua string
-		if err := rows.Scan(&sess.ID, &sess.Title, &ca, &ua); err != nil {
+		if err := rows.Scan(&sess.ID, &sess.Title, &ca, &ua, &sess.ParentID); err != nil {
+			return nil, err
+		}
+		sess.CreatedAt, _ = time.Parse("2006-01-02T15:04:05Z", ca)
+		sess.UpdatedAt, _ = time.Parse("2006-01-02T15:04:05Z", ua)
+		out = append(out, sess)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListSessions(ctx context.Context) ([]ChatSession, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, title, created_at, updated_at, parent_id FROM chat_sessions ORDER BY updated_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ChatSession
+	for rows.Next() {
+		var sess ChatSession
+		var ca, ua string
+		if err := rows.Scan(&sess.ID, &sess.Title, &ca, &ua, &sess.ParentID); err != nil {
 			continue
 		}
 		sess.CreatedAt, _ = time.Parse("2006-01-02T15:04:05Z", ca)
@@ -144,8 +189,8 @@ func (s *Store) GetSession(ctx context.Context, id string) (*ChatSession, error)
 	var sess ChatSession
 	var ca, ua string
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, title, created_at, updated_at FROM chat_sessions WHERE id = ?`, id).
-		Scan(&sess.ID, &sess.Title, &ca, &ua)
+		`SELECT id, title, created_at, updated_at, parent_id FROM chat_sessions WHERE id = ?`, id).
+		Scan(&sess.ID, &sess.Title, &ca, &ua, &sess.ParentID)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -157,8 +202,12 @@ func (s *Store) GetSession(ctx context.Context, id string) (*ChatSession, error)
 	return &sess, nil
 }
 
+// DeleteSession deletes a chat and the sub-agent chats below it: they only make sense next to the
+// chat that started them.
 func (s *Store) DeleteSession(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM chat_sessions WHERE id = ?`, id)
+	_, err := s.db.ExecContext(ctx,
+		`WITH RECURSIVE tree(id) AS (SELECT ? UNION SELECT c.id FROM chat_sessions c JOIN tree t ON c.parent_id = t.id)
+		 DELETE FROM chat_sessions WHERE id IN (SELECT id FROM tree)`, id)
 	return err
 }
 
@@ -356,6 +405,11 @@ type ChatUsage struct {
 	UsageTotals
 }
 
+// rootsCTE maps every chat to the top of its sub-agent tree (a chat without a parent maps to itself).
+const rootsCTE = `WITH RECURSIVE roots(id, root_id) AS (
+	SELECT id, id FROM chat_sessions WHERE parent_id = ''
+	UNION ALL SELECT c.id, r.root_id FROM chat_sessions c JOIN roots r ON c.parent_id = r.id) `
+
 const usageSums = `COUNT(*),
 	COALESCE(SUM(json_extract(m.usage_json,'$.input_tokens')),0), COALESCE(SUM(json_extract(m.usage_json,'$.output_tokens')),0),
 	COALESCE(SUM(json_extract(m.usage_json,'$.cache_read_tokens')),0), COALESCE(SUM(json_extract(m.usage_json,'$.cache_write_tokens')),0),
@@ -391,9 +445,11 @@ func (s *Store) UsageByDay(ctx context.Context, days, topChats int) (perDay []Da
 		`SELECT `+usageSums+` FROM chat_messages m WHERE m.usage_json != '' AND date(m.created_at) >= date('now', ?)`, since).Scan(total.scan()...); err != nil {
 		return nil, total, nil, err
 	}
+	// A swarm's cost is the whole tree's: sub-agent chats count under the chat they descend from.
 	crow, err := s.db.QueryContext(ctx,
-		`SELECT m.session_id, COALESCE(c.title, ''), `+usageSums+` FROM chat_messages m LEFT JOIN chat_sessions c ON c.id = m.session_id
-		 WHERE m.usage_json != '' AND date(m.created_at) >= date('now', ?) GROUP BY m.session_id
+		rootsCTE+`SELECT COALESCE(r.root_id, m.session_id), COALESCE(c.title, ''), `+usageSums+` FROM chat_messages m
+		 LEFT JOIN roots r ON r.id = m.session_id LEFT JOIN chat_sessions c ON c.id = COALESCE(r.root_id, m.session_id)
+		 WHERE m.usage_json != '' AND date(m.created_at) >= date('now', ?) GROUP BY COALESCE(r.root_id, m.session_id)
 		 ORDER BY SUM(json_extract(m.usage_json,'$.input_tokens') + json_extract(m.usage_json,'$.output_tokens')) DESC LIMIT ?`, since, topChats)
 	if err != nil {
 		return nil, total, nil, err
@@ -407,4 +463,13 @@ func (s *Store) UsageByDay(ctx context.Context, days, topChats int) (perDay []Da
 		top = append(top, c)
 	}
 	return perDay, total, top, crow.Err()
+}
+
+// TreeUsage is what the chat and every sub-agent chat below it cost: the total of a swarm.
+func (s *Store) TreeUsage(ctx context.Context, id string) (UsageTotals, error) {
+	var u UsageTotals
+	err := s.db.QueryRowContext(ctx,
+		`WITH RECURSIVE tree(id) AS (SELECT ? UNION SELECT c.id FROM chat_sessions c JOIN tree t ON c.parent_id = t.id)
+		 SELECT `+usageSums+` FROM chat_messages m WHERE m.usage_json != '' AND m.session_id IN (SELECT id FROM tree)`, id).Scan(u.scan()...)
+	return u, err
 }

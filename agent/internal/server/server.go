@@ -51,6 +51,7 @@ type Server struct {
 	chats    *chatstore.Store
 	cpClient *tools.CPClient
 	runs     *runs
+	swarm    swarmState // sub-agents (swarm.go)
 	push     *push.Notifier
 	accepted idSet // client message ids already taken, so a resend does not run twice
 
@@ -304,6 +305,7 @@ func (s *Server) handleGetChat(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteChat(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
+	s.stopChildren(id) // its sub-agents go with it
 	if err := s.chats.DeleteSession(r.Context(), id); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return

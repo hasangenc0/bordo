@@ -186,7 +186,7 @@ func (s *Server) runTurn(ctx context.Context, r *run, chatID, runKey string, ses
 	defer s.runs.end(r)
 
 	var fullReply string
-	var total usageTotal
+	total := &r.usage // on the run, so a swarm's progress can be read while it works
 
 	// persist stores the visible reply and the structured turn behind it.
 	persist := func(reply string, turn []harness.Message) {
@@ -196,6 +196,9 @@ func (s *Server) runTurn(ctx context.Context, r *run, chatID, runKey string, ses
 		if reply == "" {
 			reply = "(the agent worked but wrote no reply)"
 		}
+		r.mu.Lock()
+		r.reply = reply
+		r.mu.Unlock()
 		session.AddMessage("assistant", reply)
 		if len(history) > 0 { // history can be empty when the stored messages could not be read
 			session.AppendTranscript(history[len(history)-1:], turn)
@@ -262,7 +265,7 @@ func (s *Server) runTurn(ctx context.Context, r *run, chatID, runKey string, ses
 			s.logger.Warn("model call still waiting", "chat", chatID, "attempt", attempt, "waited", waited.String())
 		},
 	}
-	ctx = harness.WithEvents(tools.ContextWithSession(ctx, workspaceID(chatID, runKey)), events)
+	ctx = withRun(harness.WithEvents(tools.ContextWithSession(ctx, workspaceID(chatID, runKey)), events), r)
 	added, loopErr := s.buildAgent(r, prov, events).Run(ctx, history)
 
 	switch {
@@ -277,7 +280,7 @@ func (s *Server) runTurn(ctx context.Context, r *run, chatID, runKey string, ses
 		case shutdown:
 			note = "(interrupted: the agent restarted; say \"continue\" to pick this up again)"
 		case !stopped:
-			note = fmt.Sprintf("(this turn ran out of time after %s; say \"continue\" to carry on)", turnTimeout)
+			note = fmt.Sprintf("(this turn ran out of time after %s; say \"continue\" to carry on)", r.timeout)
 		}
 		r.emit(WSFrame{Type: "message", Role: "assistant", Content: note})
 		if fullReply != "" {
