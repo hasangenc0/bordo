@@ -82,6 +82,8 @@ services:
       - BORDO_APNS_TOPIC=${BORDO_APNS_TOPIC:-}
       # Where the opt-in supervisor listens (see bordo-supervisor below); unreachable when the profile is off.
       - BORDO_SUPERVISOR_URL=http://bordo-supervisor:7404
+      # Set once by 'bordo provision' so the first phone can pair without a shell on the server.
+      - BORDO_PAIR_BOOTSTRAP_HASH=${BORDO_PAIR_BOOTSTRAP_HASH:-}
     networks:
       - default
       - sandbox
@@ -97,6 +99,8 @@ services:
       - agent-workspaces:/data/workspaces
       # The chat workspaces: the file tools write here, the sandbox runs `bash` in the same directories.
       - sessions:/sessions
+      # Self-care measures and trims the sandbox's dependency cache, the biggest known disk consumer.
+      - sandbox-cache:/cache
     depends_on:
       bordod:
         condition: service_healthy
