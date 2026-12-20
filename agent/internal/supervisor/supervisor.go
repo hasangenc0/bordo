@@ -13,6 +13,15 @@
 // The Docker socket is root-equivalent on the host. Whoever can call this service cannot do anything
 // but restart those four services, but a bug here would be a host takeover, so it is opt-in (the
 // "supervisor" Compose profile) and kept small enough to read in one sitting.
+//
+// It also upgrades the stack (update.go): it compares the running images with the latest release
+// manifest, pulls the new ones, recreates the services in dependency order, checks health and rolls
+// back by itself when a service does not come up. That adds create/rename/stop/remove of containers
+// and image pulls to what it does with the Docker socket, still only for the allow-listed services
+// and only with images from Bordo's own ghcr.io repositories. It never recreates itself: it is not
+// in the manifest, and a release names the oldest supervisor that may apply it (min_supervisor), so
+// an out-of-date supervisor refuses and the owner updates it once by hand
+// (docker compose pull bordo-supervisor && docker compose up -d bordo-supervisor).
 package supervisor
 
 import (
@@ -57,21 +66,37 @@ type Config struct {
 	Cooldown time.Duration
 	// Logger receives operational messages (never tokens).
 	Logger *slog.Logger
+	// HealthURLs optionally maps a service ("bordod", "bordo-agent") to a /healthz URL the updater
+	// probes after recreating it, when the supervisor can reach it over a network. Without one the
+	// container's own Docker health status is used. Defaults come from BORDO_UPDATE_HEALTH_BORDOD_URL
+	// and BORDO_UPDATE_HEALTH_AGENT_URL.
+	HealthURLs map[string]string
+	// HealthTimeout bounds how long a recreated service has to become healthy (default 120s).
+	HealthTimeout time.Duration
+	// HealthPoll is the pause between health probes (default 2s).
+	HealthPoll time.Duration
+	// Settle is how long a service without a Docker health check must stay up without restarting
+	// before it counts as healthy (default 8s).
+	Settle time.Duration
 }
 
 // Server serves the supervisor API.
 type Server struct {
-	cfg     Config
-	docker  *http.Client
-	tokenH  [sha256.Size]byte
-	allowed map[string]bool
-	log     *slog.Logger
+	cfg    Config
+	docker *http.Client
+	// dockerLong has no overall timeout; callers bound it with a context.
+	dockerLong *http.Client
+	tokenH     [sha256.Size]byte
+	allowed    map[string]bool
+	log        *slog.Logger
 
 	mu       sync.Mutex
 	project  string
 	lastKick map[string]time.Time
 	wg       sync.WaitGroup
 	now      func() time.Time
+
+	upd *updater
 }
 
 // New returns a Server. It fails when no token is configured: a supervisor without one would let any
@@ -97,6 +122,7 @@ func New(cfg Config) (*Server, error) {
 		project:  cfg.Project,
 		lastKick: map[string]time.Time{},
 		now:      time.Now,
+		upd:      newUpdater(cfg),
 		docker: &http.Client{
 			Timeout: 30 * time.Second,
 			Transport: &http.Transport{
@@ -107,6 +133,7 @@ func New(cfg Config) (*Server, error) {
 			},
 		},
 	}
+	s.dockerLong = &http.Client{Transport: s.docker.Transport} // image pulls outlast 30 seconds
 	for _, n := range Allowed {
 		s.allowed[n] = true
 	}
@@ -122,6 +149,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
 	mux.HandleFunc("GET /services", s.auth(s.handleServices))
 	mux.HandleFunc("POST /restart", s.auth(s.handleRestart))
+	s.updateRoutes(mux)
 	return mux
 }
 
@@ -150,6 +178,8 @@ type container struct {
 	State  string            `json:"State"`
 	Status string            `json:"Status"`
 	Labels map[string]string `json:"Labels"`
+	// Created lets find prefer the newest container while an update has an old one parked beside it.
+	Created int64 `json:"Created"`
 }
 
 func (s *Server) dockerDo(ctx context.Context, method, path string, q url.Values, out any) (int, error) {
@@ -217,13 +247,15 @@ func (s *Server) find(ctx context.Context, project, service string) (*container,
 	if _, err := s.dockerDo(ctx, http.MethodGet, "/containers/json", q, &list); err != nil {
 		return nil, err
 	}
+	var best *container
 	for i := range list {
 		// The filter is a prefix-free label match, but verify: never act on anything else.
-		if list[i].Labels[projectLabel] == project && list[i].Labels[serviceLabel] == service {
-			return &list[i], nil
+		if list[i].Labels[projectLabel] == project && list[i].Labels[serviceLabel] == service &&
+			(best == nil || list[i].Created > best.Created) {
+			best = &list[i]
 		}
 	}
-	return nil, nil
+	return best, nil
 }
 
 // ---- handlers ----
