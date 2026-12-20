@@ -15,6 +15,19 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// localBackendConf is what bordo.conf holds for the local backend: which backend, and where Compose
+// finds the store and its key. The vault files default to /dev/null in the Compose file, so an install
+// that uses Infisical needs no extra files; here the real paths are switched on and the (then unused)
+// Infisical credential file is pointed at /dev/null, so 'docker compose up' needs nothing it lacks.
+func localBackendConf() map[string]string {
+	return map[string]string{
+		confBackend:                       backendLocal,
+		"BORDO_VAULT_FILE":                "./secrets/vault.enc",
+		"BORDO_VAULT_KEY_FILE":            "./secrets/vault.key",
+		"BORDO_INFISICAL_CREDENTIAL_FILE": "/dev/null",
+	}
+}
+
 // The secrets backend is chosen in bordo.conf. 'local' needs no account: an encrypted file on this
 // host. 'infisical' keeps the team setup working unchanged.
 const (
@@ -155,7 +168,7 @@ func runLocalInit(o initOpts, out io.Writer) error {
 		return fmt.Errorf("writing the secrets store: %w", err)
 	}
 
-	conf := map[string]string{confBackend: backendLocal}
+	conf := localBackendConf()
 	existing, _ := readConf(confPath(o.Dir))
 	var moved []string
 	if legacy != nil {
@@ -398,7 +411,7 @@ func runSecretsMigrate(ctx context.Context, dir string, activate bool, stdin io.
 	report("Kept (already local):", kept)
 	report("Not in Infisical:", absent)
 	if activate {
-		if err := mergeConf(confPath(dir), map[string]string{confBackend: backendLocal}); err != nil {
+		if err := mergeConf(confPath(dir), localBackendConf()); err != nil {
 			return err
 		}
 		fmt.Fprintln(out, "\nSECRETS_BACKEND=local is set. Restart the platform ('bordo upgrade') so containers read the local store.")
