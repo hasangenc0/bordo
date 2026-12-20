@@ -26,6 +26,7 @@ import (
 	"github.com/hasangenc0/bordo/agent/internal/chatstore"
 	"github.com/hasangenc0/bordo/agent/internal/harness"
 	"github.com/hasangenc0/bordo/agent/internal/mcpclient"
+	"github.com/hasangenc0/bordo/agent/internal/pairing"
 	"github.com/hasangenc0/bordo/agent/internal/push"
 	"github.com/hasangenc0/bordo/agent/internal/tools"
 )
@@ -51,7 +52,8 @@ type Server struct {
 	cpClient *tools.CPClient
 	runs     *runs
 	push     *push.Notifier
-	accepted idSet // client message ids already taken, so a resend does not run twice
+	pair     *pairing.Manager // paired phones; see pair.go
+	accepted idSet            // client message ids already taken, so a resend does not run twice
 
 	// The harness (ADR-0007): standing instructions, skills, MCP servers and sub-agents.
 	home      string
@@ -146,6 +148,7 @@ func Run(ctx context.Context, cfg Config) error {
 	} else {
 		s.integ = integ
 	}
+	s.initPairing()
 	s.ops = newOps(s)
 	s.initSchedules(ctx)
 	go s.mcp.Start(ctx)
@@ -158,22 +161,9 @@ func Run(ctx context.Context, cfg Config) error {
 	s.router.Use(middleware.Recoverer)
 
 	agentToken := os.Getenv("BORDO_AGENT_TOKEN")
-	s.router.Use(func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if agentToken == "" || r.URL.Path == "/healthz" {
-				next.ServeHTTP(w, r)
-				return
-			}
-			// Accept token via Authorization header or ?token= query param
-			// (query param lets the browser WebSocket connect without custom headers).
-			if tokenOK(r.Header.Get("Authorization"), r.URL.Query().Get("token"), agentToken) {
-				next.ServeHTTP(w, r)
-				return
-			}
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
-		})
-	})
+	s.router.Use(s.authMiddleware(agentToken))
 
+	s.pairRoutes(s.router)
 	s.router.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
