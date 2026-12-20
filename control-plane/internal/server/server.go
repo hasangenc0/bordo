@@ -47,6 +47,7 @@ type Server struct {
 	http              *http.Server
 	secretKey         [32]byte
 	releaseController *release.Controller
+	envSource         release.EnvSource // a project's secrets as its deployments' environment
 	githubHandler     *githubpkg.Handler
 	ghStore           *githubpkg.Store
 	settingsStore     *settings.Store
@@ -182,6 +183,8 @@ func New(cfg *config.Config, logger *slog.Logger, db *sql.DB) *Server {
 		setupHandler:      setupHdlr,
 		deviceFlow:        githubpkg.NewDeviceFlow(ghStore),
 	}
+	s.envSource = secrets.NewSQLiteStore(db, secretKey)
+	s.releaseController.SetEnvSource(s.envSource)
 	s.registerMiddleware()
 	s.registerRoutes()
 
@@ -590,7 +593,7 @@ func (s *Server) handleFleetDesiredState(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusOK, map[string]any{"region": region, "restart": true})
 		return
 	}
-	manifests, releaseIDs, err := release.DesiredState(r.Context(), s.db, region)
+	manifests, releaseIDs, err := release.DesiredStateEnv(r.Context(), s.db, region, s.envSource)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
 		return

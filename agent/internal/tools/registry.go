@@ -44,6 +44,9 @@ func NewBordoToolRegistry(cp *CPClient) *ToolRegistry {
 	r.Register(domainUnpublishTool(cf))
 	r.Register(domainListTool(cf))
 
+	// Managed databases and object storage the apps use (credentials never reach the model)
+	registerServiceTools(r, cp, cf)
+
 	// Observe tools
 	r.Register(metricsQueryTool(cp))
 	r.Register(logsQueryTool(cp))
@@ -67,4 +70,12 @@ func NewBordoToolRegistry(cp *CPClient) *ToolRegistry {
 	r.Register(fleetOverviewTool(cp))
 
 	return r
+}
+
+func registerServiceTools(r *ToolRegistry, cp *CPClient, cf *cfClient) {
+	s := newServices(cp, cf, newNeonClient(os.Getenv("NEON_API_KEY")), bordoHomeDir(), os.Getenv("BORDO_TOKEN"))
+	r.Register(serviceProvisionTool(s))
+	r.Register(serviceListTool(s))
+	r.Register(serviceBindTool(s))
+	r.Register(serviceDestroyTool(s))
 }

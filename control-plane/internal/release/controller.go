@@ -22,7 +22,11 @@ type Controller struct {
 	db      *sql.DB
 	logger  *slog.Logger
 	ghStore *githubpkg.Store // may be nil
+	env     EnvSource        // may be nil: no project env
 }
+
+// SetEnvSource makes releases carry the project's secrets as environment variables.
+func (c *Controller) SetEnvSource(e EnvSource) { c.env = e }
 
 // NewController creates a release controller.
 func NewController(db *sql.DB, logger *slog.Logger, ghStore *githubpkg.Store) *Controller {
@@ -127,7 +131,7 @@ func (c *Controller) apply(ctx context.Context, id, projectID, imageTag, regionN
 		}
 	}
 
-	manifest, err := renderManifest(projectID, imageTag, strategy, expose, exposeHost)
+	manifest, err := renderManifestEnv(projectID, imageTag, strategy, expose, exposeHost, loadEnv(ctx, c.env, projectID))
 	if err != nil {
 		return fmt.Errorf("render manifest: %w", err)
 	}
@@ -242,6 +246,11 @@ spec:
       labels:
         app: {{.AppLabel}}
         bordo.io/project: {{.ProjectID}}
+      {{- if .EnvHash}}
+      annotations:
+        # A changed env value changes this hash, which rolls the pods: a Secret edit alone never restarts them.
+        bordo.io/env-hash: "{{.EnvHash}}"
+      {{- end}}
     spec:
       {{- if .UseImagePullSecret}}
       imagePullSecrets:
@@ -252,9 +261,31 @@ spec:
           image: {{.ImageTag}}
           ports:
             - containerPort: {{.Port}}
+          {{- if .EnvSecret}}
+          envFrom:
+            - secretRef:
+                name: {{.EnvSecret}}
+          {{- end}}
           env:
             - name: PORT
               value: "{{.Port}}"
+{{- if .EnvSecret}}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{.EnvSecret}}
+  namespace: bordo-apps
+  labels:
+    # The reconciler applies only objects with this label.
+    bordo.io/managed: "true"
+    bordo.io/project: {{.ProjectID}}
+type: Opaque
+data:
+{{- range .EnvData}}
+  {{.Key}}: {{.Value}}
+{{- end}}
+{{- end}}
 ---
 apiVersion: v1
 kind: Service
@@ -304,9 +335,21 @@ type manifestVars struct {
 	ServiceType        string // ClusterIP | NodePort
 	Ingress            bool   // render an Ingress
 	Host               string // ingress host
+	EnvSecret          string // name of the Secret holding the project's env, empty when it has none
+	EnvHash            string
+	EnvData            []envEntry
 }
 
+type envEntry struct{ Key, Value string }
+
 func renderManifest(projectID, imageTag, strategy, expose, host string) (string, error) {
+	return renderManifestEnv(projectID, imageTag, strategy, expose, host, nil)
+}
+
+// renderManifestEnv renders the app's manifests with env as environment variables. The values travel
+// in a Secret (base64 in "data", so no value can break the YAML) that the Deployment reads with
+// envFrom; PORT, set explicitly, stays in charge.
+func renderManifestEnv(projectID, imageTag, strategy, expose, host string, env map[string]string) (string, error) {
 	replicas := 1
 	if strategy == "canary" || strategy == "blue-green" {
 		replicas = 2
@@ -333,6 +376,11 @@ func renderManifest(projectID, imageTag, strategy, expose, host string) (string,
 		ServiceType:        serviceType,
 		Ingress:            expose == "ingress" && host != "",
 		Host:               host,
+	}
+	if data, hash := envEntries(env); len(data) > 0 {
+		vars.EnvSecret = appLabel(projectID) + "-env"
+		vars.EnvData = data
+		vars.EnvHash = hash
 	}
 
 	var buf bytes.Buffer
