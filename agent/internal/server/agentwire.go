@@ -36,6 +36,8 @@ var readOnlyTools = map[string]bool{
 	"app_endpoints": true, "app_probe": true, "metrics_query": true, "logs_query": true,
 	"region_list": true, "region_health": true, "fleet_overview": true, "autodeploy_status": true,
 	"code_read_file": true, "code_list_files": true, "code_search": true, "code_diff": true, "code_pr_status": true,
+	// A read-only run may start sub-agents: they inherit its read-only limit (see spawnChild).
+	"agent_spawn": true, "agent_wait": true, "agent_status": true, "agent_list": true, "agent_stop": true,
 }
 
 func isMCPTool(name string) bool { return strings.HasPrefix(name, "mcp__") }
@@ -218,6 +220,7 @@ func (s *Server) registerHarnessTools() {
 	s.subagents = sub
 	s.tools.Register(sub.Tool())
 	s.tools.Register(sub.DeepResearchTool())
+	s.registerSwarmTools()
 }
 
 // systemPrompt renders the prompt for one run.
@@ -262,13 +265,13 @@ func (s *Server) execTool(r *run) harness.ExecFunc {
 		if tool == nil {
 			return nil, fmt.Errorf("unknown tool: %s", name)
 		}
-		if r.scheduled != "" && strings.HasPrefix(name, "schedule_") && name != "schedule_list" {
+		if (r.scheduled != "" || r.noSchedules) && strings.HasPrefix(name, "schedule_") && name != "schedule_list" {
 			err := fmt.Errorf("%s is not allowed inside a scheduled task: a task cannot change schedules", name)
 			r.emit(WSFrame{Type: "tool_result", ToolName: name, Error: err.Error()})
 			return nil, err
 		}
 		if r.readOnly && !isReadOnly(tool) {
-			err := fmt.Errorf("%s is not allowed: this scheduled task is read-only", name)
+			err := fmt.Errorf("%s is not allowed: this run is read-only", name)
 			r.emit(WSFrame{Type: "tool_result", ToolName: name, Error: err.Error()})
 			return nil, err
 		}
@@ -289,8 +292,9 @@ func (s *Server) execTool(r *run) harness.ExecFunc {
 			if tainted {
 				approvalText += "\n⚠ " + taintNote
 			}
+			approvalText = s.attributeApproval(r, approvalText)
 			s.notifyApproval(r, approvalText)
-			if aerr := s.requestApproval(ctx, name, actionKindFromTool(name), approvalText, input, func(ev ActionEvent) { r.emit(ev) }); aerr != nil {
+			if aerr := s.requestApproval(ctx, name, actionKindFromTool(name), approvalText, input, func(ev ActionEvent) { s.emitApproval(r, ev) }); aerr != nil {
 				r.emit(WSFrame{Type: "tool_result", ToolName: name, Error: aerr.Error()})
 				return nil, aerr
 			}
@@ -334,9 +338,10 @@ func (s *Server) buildAgent(r *run, prov harness.Provider, events harness.Events
 	if r.readOnly {
 		core, deferred = s.onlyReadOnly(core), s.onlyReadOnly(deferred)
 	}
+	core = s.withinSwarmLimits(r, core)
 	return &harness.Agent{
 		Provider: prov,
-		System:   s.systemPrompt,
+		System:   s.runPrompt(r),
 		Tools:    core,
 		Deferred: deferred,
 		Exec:     s.execTool(r),
@@ -349,7 +354,7 @@ func (s *Server) buildAgent(r *run, prov harness.Provider, events harness.Events
 		TokenBudget:   runTokenBudget(),
 		Events:        events,
 		ContextTokens: s.contextTokens(),
-		MaxSteps:      maxSteps(),
+		MaxSteps:      s.stepLimit(r),
 	}
 }
 

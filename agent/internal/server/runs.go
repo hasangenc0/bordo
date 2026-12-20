@@ -48,6 +48,20 @@ type run struct {
 	done      chan struct{}
 	endOnce   sync.Once
 	failed    atomic.Bool
+
+	// A sub-agent's run (see swarm.go): parentKey is the run that spawned it ("" for ordinary runs),
+	// depth how many spawns deep it is, name its label. maxSteps and timeout replace the turn
+	// defaults when set; noSchedules bars schedule changes, as in a scheduled run.
+	parentKey   string
+	depth       int
+	name        string
+	maxSteps    int
+	timeout     time.Duration
+	noSchedules bool
+	// usage is what the run's model calls added up to; reply is its final text, kept for whoever is
+	// waiting on a sub-agent.
+	usage usageTotal
+	reply string
 }
 
 // emit records a frame for replay and delivers it to every attached client.
@@ -109,6 +123,8 @@ type runs struct {
 	// tainted remembers chats that have read outside content. The text stays in the chat's history,
 	// so a later turn can still be steered by it: the taint outlives the run that read it.
 	tainted map[string]bool
+	// cascade is told when a run is stopped on purpose, so the sub-agents it started stop with it.
+	cascade func(parentKey string)
 }
 
 func newRuns() *runs { return &runs{m: map[string]*run{}, tainted: map[string]bool{}} }
@@ -121,13 +137,18 @@ func (rs *runs) get(key string) *run {
 
 // begin registers a new run for key. It returns false when one is already in flight.
 func (rs *runs) begin(key string) (*run, context.Context, bool) {
+	return rs.beginWithin(key, turnTimeout)
+}
+
+// beginWithin is begin with its own time limit.
+func (rs *runs) beginWithin(key string, limit time.Duration) (*run, context.Context, bool) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	if rs.m[key] != nil {
 		return nil, nil, false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), turnTimeout)
-	r := &run{key: key, cancel: cancel, started: time.Now(), done: make(chan struct{})}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	r := &run{key: key, cancel: cancel, started: time.Now(), done: make(chan struct{}), timeout: limit}
 	r.tainted.Store(rs.tainted[key])
 	rs.m[key] = r
 	return r, ctx, true
@@ -156,6 +177,9 @@ func (rs *runs) stop(key string) bool {
 	r.stopped = true
 	r.mu.Unlock()
 	r.cancel()
+	if rs.cascade != nil {
+		rs.cascade(key)
+	}
 	return true
 }
 

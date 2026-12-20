@@ -60,7 +60,7 @@ func (s *Server) notify(kind, title, body, thread string) {
 // notifyDone tells the owner's phone that a long run finished, when nobody is watching it.
 func (s *Server) notifyDone(r *run, chatID, reply string) {
 	r.mu.Lock()
-	skip := r.stopped || r.shutdown || (r.scheduled == "" && time.Since(r.started) < notifyAfter)
+	skip := r.stopped || r.shutdown || r.parentKey != "" || (r.scheduled == "" && time.Since(r.started) < notifyAfter) // a sub-agent reports to its parent, not the phone
 	r.mu.Unlock()
 	if skip || r.watched() {
 		return
@@ -78,7 +78,7 @@ func (s *Server) notifyDone(r *run, chatID, reply string) {
 // notifyFailed tells the phone that a long run ended in an error.
 func (s *Server) notifyFailed(r *run, chatID string, err error) {
 	r.mu.Lock()
-	skip := r.stopped || r.shutdown || (r.scheduled == "" && time.Since(r.started) < notifyAfter)
+	skip := r.stopped || r.shutdown || r.parentKey != "" || (r.scheduled == "" && time.Since(r.started) < notifyAfter) // a sub-agent reports to its parent, not the phone
 	r.mu.Unlock()
 	if skip || r.watched() {
 		return
