@@ -131,3 +131,55 @@ func TestKeyOnlyInEnvFileNotScript(t *testing.T) {
 		t.Fatalf("key should appear exactly once (in the 0600 env file)")
 	}
 }
+
+const tunnelToken = "tunnel-token-placeholder-0123456789abcdef"
+
+func TestGoldenTunnel(t *testing.T) {
+	out := golden(t, "tunnel.golden", Params{Hostname: "bordo-1", PairBootstrapHash: hash, TunnelToken: tunnelToken})
+	var doc struct {
+		WriteFiles []struct {
+			Path        string `yaml:"path"`
+			Permissions string `yaml:"permissions"`
+			Owner       string `yaml:"owner"`
+			Content     string `yaml:"content"`
+		} `yaml:"write_files"`
+	}
+	if err := yaml.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, f := range doc.WriteFiles {
+		if f.Path == "/etc/bordo/cloudflared.token" {
+			found = true
+			if f.Permissions != "0600" || f.Owner != "root:root" || strings.TrimSpace(f.Content) != tunnelToken {
+				t.Fatalf("token file: %+v", f)
+			}
+		} else if strings.Contains(f.Content, tunnelToken) {
+			t.Fatalf("token leaked into %s", f.Path)
+		}
+	}
+	if !found {
+		t.Fatal("no token file")
+	}
+	if strings.Count(out, tunnelToken) != 1 {
+		t.Fatal("token must appear exactly once (the 0600 file)")
+	}
+	if !strings.Contains(out, "COMPOSE_PROFILES=cloudflare") {
+		t.Fatal("cloudflare profile not enabled")
+	}
+}
+
+func TestNoTunnelNoTokenFile(t *testing.T) {
+	out, _ := Render(Params{Hostname: "bordo-1"})
+	if strings.Contains(out, "cloudflared.token") || strings.Contains(out, "COMPOSE_PROFILES") {
+		t.Fatal("tunnel wiring present without a token")
+	}
+}
+
+func TestBadTunnelTokenIsRejectedWithoutEcho(t *testing.T) {
+	bad := "short $(rm -rf /) token-with-bad-chars-0123456789"
+	_, err := Render(Params{Hostname: "bordo-1", TunnelToken: bad})
+	if err == nil || strings.Contains(err.Error(), "rm -rf") {
+		t.Fatalf("err = %v", err)
+	}
+}

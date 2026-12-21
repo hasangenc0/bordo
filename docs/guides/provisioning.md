@@ -41,6 +41,59 @@ Defaults: `cx23` (4 GB RAM, 40 GB disk), `ubuntu-24.04`, `fsn1`. Bordo needs at 
 - With nothing inbound, `provision` cannot reach the stack to check it. Use `--public-url` once the
   agent is published (see [cloudflare-access.md](cloudflare-access.md)).
 
+## Reach the server without opening any port (Cloudflare Tunnel)
+
+```bash
+export HCLOUD_TOKEN=...
+export CLOUDFLARE_API_TOKEN=...    # or omit it and paste when asked (input is hidden)
+bordo provision hetzner --name bordo --cloudflare-hostname agent.example.com
+```
+
+`--cloudflare-hostname` must be a bare hostname in a zone your Cloudflare account owns (no scheme,
+port or path, at most 63 characters). It implies `--public-url https://agent.example.com`. The
+Cloudflare token needs Cloudflare Tunnel: Edit, DNS: Edit and Zone: Read.
+
+Order of events:
+
+1. A named tunnel and the DNS record for the hostname are created, pointing at the agent
+   (`http://bordo-agent:7402` on the stack's network).
+2. The server is created. The tunnel's connector token goes into its boot data.
+3. On first boot the token is written to `/etc/bordo/cloudflared.token` (root only, mode 0600),
+   stored in the stack's secret store as `CLOUDFLARE_TUNNEL_TOKEN`, the file is deleted, and the
+   stack starts with the compose `cloudflare` profile (`COMPOSE_PROFILES=cloudflare` in `bordo.conf`).
+4. When the agent answers at `https://agent.example.com/healthz`, the command prints the pairing
+   code and a `bordo://pair?host=...&code=...` link (the code is also printed right after the server
+   is created, because it exists nowhere else).
+
+If server creation fails, the tunnel and DNS record are deleted again. `bordo provision destroy`
+deletes the server, then the tunnel and DNS record it created (their ids are kept in server labels
+`bordo-cf-*`; none is a secret). It needs `CLOUDFLARE_API_TOKEN` only for servers that have a tunnel,
+asks before deleting anything, and does not mind a tunnel that is already gone. Re-running with the
+same `--name` reuses the server and does not touch the tunnel.
+
+`--dry-run` shows the first-boot script with the token replaced by `<redacted>`.
+
+### Security model
+
+- **What is exposed.** The agent API on `https://agent.example.com`, and only that. The server has
+  no inbound ports; cloudflared connects outward. The hostname is deliberately **not** behind
+  Cloudflare Access, so the phone app can reach it without a browser login.
+- **What protects it.** Every request needs a bearer token. A phone gets its own device token by
+  trading the one-time pairing code (valid 24 hours after first boot, works once, only its hash is on
+  the server) at `/pair/complete`, which is rate limited with per-address backoff. Device tokens are
+  stored as hashes and can be revoked (`DELETE /devices/{id}`). Anyone who can reach the URL can try
+  to pair, so the code is the secret: do not share the link or the output of this command.
+- **Where the connector token lives.** It is in the server's boot data, which the instance metadata
+  service serves to anything running on the server, and in the secret store afterwards. Anyone with
+  the token can run a connector for your tunnel, so treat a leaked server like a leaked token: run
+  `bordo provision destroy`. Your Cloudflare API token is used only from your machine and is never
+  written to disk, logged or sent to the server.
+- **Access in front (optional).** Add a Cloudflare Access application for the hostname, with a
+  Service Auth policy, to require a Cloudflare service token on every request. The phone app must
+  then send that token, which is a different setup from the one above; see
+  [cloudflare-access.md](cloudflare-access.md). Access in front of pairing alone is not enough, as the
+  phone could not complete it.
+
 ## Pair a phone
 
 Pairing replaces typing the long-lived `BORDO_AGENT_TOKEN` into the app.

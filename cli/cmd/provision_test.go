@@ -24,12 +24,14 @@ const testToken = "hcloud-SECRET-token-123"
 
 // miniHetzner is just enough of the API for the command flow.
 type miniHetzner struct {
-	mu        sync.Mutex
-	servers   map[string]map[string]any
-	creates   []map[string]any
-	fwCreates []map[string]any
-	deletes   []string
-	gets      int
+	mu         sync.Mutex
+	servers    map[string]map[string]any
+	creates    []map[string]any
+	fwCreates  []map[string]any
+	deletes    []string
+	gets       int
+	failCreate bool
+	order      *[]string
 }
 
 func newMini(t *testing.T) (*miniHetzner, *hetzner.Client) {
@@ -62,6 +64,14 @@ func (m *miniHetzner) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/servers" && r.Method == "POST":
 		var body map[string]any
 		json.NewDecoder(r.Body).Decode(&body)
+		if m.order != nil {
+			*m.order = append(*m.order, "server")
+		}
+		if m.failCreate {
+			w.WriteHeader(500)
+			w.Write([]byte(`{"error":{"code":"server_error","message":"boom"}}`))
+			return
+		}
 		m.creates = append(m.creates, body)
 		s := map[string]any{"id": 42, "name": body["name"], "status": "initializing", "labels": body["labels"],
 			"public_net": map[string]any{"ipv4": map[string]any{"ip": "203.0.113.9"}}}
