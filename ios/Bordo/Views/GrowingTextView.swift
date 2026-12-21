@@ -8,6 +8,8 @@ struct GrowingTextView: UIViewRepresentable {
     var placeholder: String
     var maxLines = 6
     var identifier = "composer"
+    /// Bump to put the cursor in the field (e.g. after "Edit" copies a message back).
+    var focusTick = 0
 
     func makeUIView(context: Context) -> UITextView {
         let v = UITextView()
@@ -43,6 +45,10 @@ struct GrowingTextView: UIViewRepresentable {
         if v.text != text { v.text = text }
         context.coordinator.placeholder?.isHidden = !text.isEmpty
         context.coordinator.parent = self
+        if context.coordinator.lastFocusTick != focusTick {
+            context.coordinator.lastFocusTick = focusTick
+            DispatchQueue.main.async { v.becomeFirstResponder() }
+        }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView v: UITextView, context: Context) -> CGSize? {
@@ -61,7 +67,8 @@ struct GrowingTextView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: GrowingTextView
         weak var placeholder: UILabel?
-        init(_ p: GrowingTextView) { parent = p }
+        var lastFocusTick: Int
+        init(_ p: GrowingTextView) { parent = p; lastFocusTick = p.focusTick }
 
         func textViewDidChange(_ tv: UITextView) {
             placeholder?.isHidden = !tv.text.isEmpty

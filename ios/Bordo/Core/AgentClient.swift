@@ -7,27 +7,60 @@ struct AgentError: LocalizedError {
 }
 
 /// REST client for the agent (and, through its `/v1` passthrough, the control plane).
-/// All traffic goes to the loopback end of the SSH tunnel.
+/// Traffic goes either to the loopback end of the SSH tunnel or, for an agent published behind
+/// Cloudflare Access, straight to its https address with the Access service-token headers.
 final class AgentClient: @unchecked Sendable {
-    let baseURL: URL
     let token: String
+    /// Extra headers for every request (the Cloudflare Access service token). Empty over the tunnel.
+    let extraHeaders: [String: String]
     private let session: URLSession
+    private let lock = NSLock()
+    private var _baseURL: URL
 
-    init(port: UInt16, token: String) {
-        baseURL = URL(string: "http://127.0.0.1:\(port)")!
+    /// The loopback end of the tunnel. It changes when the tunnel is rebuilt after the phone slept,
+    /// so everything holding this client keeps working without being recreated.
+    var baseURL: URL {
+        lock.lock(); defer { lock.unlock() }
+        return _baseURL
+    }
+
+    /// Point the client at a new tunnel port.
+    func retarget(port: UInt16) {
+        lock.lock(); defer { lock.unlock() }
+        _baseURL = URL(string: "http://127.0.0.1:\(port)")!
+    }
+
+    convenience init(port: UInt16, token: String) {
+        self.init(baseURL: URL(string: "http://127.0.0.1:\(port)")!, token: token)
+    }
+
+    init(baseURL: URL, token: String, extraHeaders: [String: String] = [:]) {
+        _baseURL = baseURL
         self.token = token
+        self.extraHeaders = extraHeaders
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 30
         cfg.waitsForConnectivity = false
-        cfg.connectionProxyDictionary = [:] // never route loopback through a system proxy
+        if Self.isLoopback(baseURL) { cfg.connectionProxyDictionary = [:] } // never route loopback through a system proxy
         session = URLSession(configuration: cfg)
+    }
+
+    static func isLoopback(_ url: URL) -> Bool {
+        ["127.0.0.1", "localhost", "::1"].contains((url.host ?? "").lowercased())
+    }
+
+    /// Headers every request to this agent carries: the agent token and any Cloudflare Access token.
+    func authHeaders() -> [String: String] {
+        var h = extraHeaders
+        if !token.isEmpty { h["Authorization"] = "Bearer \(token)" }
+        return h
     }
 
     /// Authenticated request. `path` may include a query string.
     func request(_ path: String, method: String = "GET", body: JSON? = nil) -> URLRequest {
         var r = URLRequest(url: URL(string: baseURL.absoluteString + path)!)
         r.httpMethod = method
-        if !token.isEmpty { r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        for (k, v) in authHeaders() { r.setValue(v, forHTTPHeaderField: k) }
         if let body {
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
             r.httpBody = try? JSONEncoder().encode(body)
@@ -43,12 +76,16 @@ final class AgentClient: @unchecked Sendable {
         } catch let e as URLError where e.code == .cancelled {
             throw e
         } catch {
-            throw AgentError(status: 0, message: "Can't reach the agent through the tunnel.")
+            throw AgentError(status: 0, message: Self.isLoopback(baseURL) ? "Can't reach the agent through the tunnel." : "Can't reach the agent at \(baseURL.host ?? "its address"). Check the address and the network.")
         }
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         let json = JSON.parse(data) ?? .null
+        if status == 403, !Self.isLoopback(baseURL), json["error"].string == nil {
+            // Cloudflare Access answers with its own page, not the agent's JSON.
+            throw AgentError(status: 403, message: "Cloudflare Access refused the app. Check the Access client ID and secret for this server.")
+        }
         guard (200..<300).contains(status) else {
-            let msg = json["error"].string ?? (status == 401 ? "The agent rejected the agent token. Tap \"Read token from server\" again, or compare it with BORDO_AGENT_TOKEN in the agent container." : "Request failed (\(status))")
+            let msg = json["error"].string ?? (status == 401 ? "The agent rejected the agent token. Compare it with BORDO_AGENT_TOKEN in the server's deploy .env." : "Request failed (\(status))")
             throw AgentError(status: status, message: msg)
         }
         return json
@@ -60,6 +97,11 @@ final class AgentClient: @unchecked Sendable {
         try await send("/chats")["chats"].array.map(ChatSession.init)
     }
 
+    /// The slash commands this agent understands. An older agent has none.
+    func commands() async -> [SlashCommand] {
+        ((try? await send("/commands")["commands"].array) ?? []).map(SlashCommand.init).filter { !$0.name.isEmpty }
+    }
+
     func createChat() async throws -> ChatSession {
         ChatSession(json: try await send("/chats", method: "POST", body: [:]))
     }
@@ -68,6 +110,16 @@ final class AgentClient: @unchecked Sendable {
 
     func renameChat(_ id: String, title: String) async throws {
         try await send("/chats/\(id)/title", method: "PUT", body: ["title": .string(title)])
+    }
+
+    /// Drop the chat's n-th user message (0-based) and everything after it, ahead of a retry or edit.
+    func truncateChat(_ id: String, userIndex: Int) async throws {
+        try await send("/chats/\(id)/truncate", method: "POST", body: ["user_index": .number(Double(userIndex))])
+    }
+
+    /// New chat holding everything before the n-th user message of `id`.
+    func forkChat(_ id: String, userIndex: Int) async throws -> ChatSession {
+        ChatSession(json: try await send("/chats/\(id)/fork", method: "POST", body: ["user_index": .number(Double(userIndex))]))
     }
 
     func decide(approval id: String, approve: Bool) async throws {

@@ -34,6 +34,8 @@ struct MainTabView: View {
 struct SettingsView: View {
     let client: AgentClient
     @EnvironmentObject var connection: ConnectionManager
+    @EnvironmentObject var profiles: ProfileStore
+    @State private var removing: ServerProfile?
 
     var body: some View {
         NavigationStack {
@@ -47,21 +49,82 @@ struct SettingsView: View {
                 } footer: {
                     Text("GitHub, MCP servers such as Google Workspace, secrets and restarts, without opening a terminal.")
                 }
+                NotificationsSection(client: client)
                 if let p = connection.profile {
                     Section("Connected") {
                         LabeledContent("Server", value: p.displayName)
-                        LabeledContent("SSH", value: "\(p.username)@\(p.host):\(p.sshPort)")
-                        LabeledContent("Agent", value: "127.0.0.1:\(p.agentPort) via tunnel")
-                        if let fp = HostKeyStore.trusted(p.hostKeyID) {
-                            LabeledContent("Host key") { Text(HostKeyStore.fingerprint(openSSH: fp)).font(.caption2).textSelection(.enabled) }
+                        if p.transport == .https {
+                            LabeledContent("Agent", value: "\(p.baseURL?.host ?? p.url) via Cloudflare")
+                        } else {
+                            LabeledContent("SSH", value: "\(p.username)@\(p.host):\(p.sshPort)")
+                            LabeledContent("Agent", value: "127.0.0.1:\(p.agentPort) via tunnel")
+                            if let fp = HostKeyStore.trusted(p.hostKeyID) {
+                                LabeledContent("Host key") { Text(HostKeyStore.fingerprint(openSSH: fp)).font(.caption2).textSelection(.enabled) }
+                            }
                         }
                     }
                 }
                 Section {
                     Button("Disconnect", role: .destructive) { Task { await connection.disconnect() } }
                 }
+                // Only for servers the guided setup created, since it knows what to clean up.
+                if let p = connection.profile, p.createdBySetup {
+                    Section {
+                        Button("Remove this server", role: .destructive) { removing = p }
+                    } footer: {
+                        Text("Deletes the server, its data and its web address.")
+                    }
+                }
             }
             .navigationTitle("Server")
+            .fullScreenCover(item: $removing) { p in
+                RemovalFlowHost(profile: p) { removed in
+                    removing = nil
+                    if removed { Task { await connection.disconnect(); profiles.delete(p) } }
+                }
+            }
         }
+    }
+}
+
+/// Which notifications to get, and a way to check they work.
+struct NotificationsSection: View {
+    let client: AgentClient
+    @State private var finished = PushKind.finished.enabled
+    @State private var approval = PushKind.approval.enabled
+    @State private var failed = PushKind.failed.enabled
+    @State private var testing = false
+    @State private var result: String?
+
+    var body: some View {
+        Section {
+            Toggle("Run finished", isOn: bind($finished, .finished))
+            Toggle("Approval needed", isOn: bind($approval, .approval))
+            Toggle("Run failed", isOn: bind($failed, .failed))
+            Button {
+                testing = true
+                result = nil
+                Task {
+                    result = (try? await client.testPush()) ?? "Couldn't reach the agent."
+                    testing = false
+                }
+            } label: {
+                HStack { Text("Send a test notification"); if testing { Spacer(); ProgressView() } }
+            }
+            .disabled(testing)
+            if let result { Text(result).font(.footnote).foregroundStyle(.secondary) }
+        } header: {
+            Text("Notifications")
+        } footer: {
+            Text("Sent only when the app is closed and a run takes longer than 20 seconds, or the agent is waiting for you.")
+        }
+    }
+
+    private func bind(_ state: Binding<Bool>, _ kind: PushKind) -> Binding<Bool> {
+        Binding(get: { state.wrappedValue }, set: {
+            state.wrappedValue = $0
+            kind.enabled = $0
+            PushRegistrar.shared.preferencesChanged()
+        })
     }
 }

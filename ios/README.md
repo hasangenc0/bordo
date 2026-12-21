@@ -2,7 +2,18 @@
 
 Native SwiftUI client for Bordo. It does what the web console does (chat with the agent, apps, regions, observe) from an iPhone.
 
-## How it connects
+## Setting up a server from the phone
+
+First launch walks you through it, and "Set up a new server" on the Servers screen does the same later. You sign in
+to Cloudflare (OAuth, so the app never sees your password), pick a domain, paste a Hetzner project token and an LLM
+key. The app creates the Cloudflare tunnel and DNS record, creates the Hetzner server with a small cloud-config
+(`deploy/boot`) that installs Bordo, and pairs the phone with a one-time code over the tunnel. Removing a server
+from its settings deletes the server, firewall, tunnel and DNS record again. See `docs/guides/getting-started.md`.
+
+## How it connects (SSH servers)
+
+Servers made by the setup above are reached over https through the tunnel. For servers you run yourself, the app can
+still use SSH:
 
 The agent's port (7402) is deliberately firewalled on the server. The app opens an SSH session to the host
 (ed25519/RSA key or password), then forwards a loopback port on the phone to `127.0.0.1:7402` on the server
@@ -11,7 +22,7 @@ the web console's BFF does. Nothing new needs to be exposed on the server.
 
 - Host keys are pinned on first use (fingerprint shown for approval); a changed key is refused.
 - SSH key, passphrase, password and agent token are stored in the Keychain.
-- The agent token (`BORDO_INTERNAL_TOKEN`) can be read from `<install dir>/deploy/bordo/.env` over SSH from the server form.
+- Paste the agent token (`BORDO_AGENT_TOKEN` from the server's deploy `.env`) once in the server form. The app never runs commands on the server.
 - You can generate an ed25519 key in the app and copy its public key into `~/.ssh/authorized_keys`.
 
 ## Set up a server from the app

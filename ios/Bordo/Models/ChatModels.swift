@@ -20,8 +20,15 @@ struct ChatMessage: Identifiable, Equatable {
     var content: String
     var isError = false
     var tool: ToolActivity?
+    /// What the turn that wrote this reply cost. Only the last reply of a turn has it.
+    var usage: TurnUsage?
     /// True for messages the user typed in this session (kept when history arrives late).
     var isLocal = false
+    /// Whether the agent has the message: sending (waiting for its acknowledgement), delivered, or
+    /// failed (the connection dropped first; it is sent again when the app reconnects).
+    enum Delivery { case sending, delivered, failed }
+    var delivery: Delivery = .delivered
+    var clientID: String?
 }
 
 struct ActionEvent: Identifiable, Equatable {

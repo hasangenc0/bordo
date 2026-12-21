@@ -25,6 +25,25 @@ final class ParsingTests: XCTestCase {
         }
     }
 
+    func testRunningFrameRestoresBusyAfterReconnect() async {
+        let vm = await ChatViewModel(client: AgentClient(port: 1, token: ""))
+        await MainActor.run {
+            XCTAssertFalse(vm.busy)
+            vm.handle(ChatFrame(kind: ChatFrame.Kind(rawValue: "running")!, json: JSON.parse(#"{"type":"running"}"#)!))
+            XCTAssertTrue(vm.busy, "a turn still going on the agent must show as working")
+            vm.handle(ChatFrame(kind: .done, json: JSON.parse(#"{"type":"done"}"#)!))
+            XCTAssertFalse(vm.busy)
+        }
+    }
+
+    @MainActor func testBareURLsBecomeLinks() {
+        let a = MD.inline("see https://example.com/a_b. Also `https://in.code` and [t](https://x.dev)")
+        let links = a.runs.compactMap { $0.link?.absoluteString }
+        XCTAssertTrue(links.contains("https://example.com/a_b"), "\(links)")
+        XCTAssertTrue(links.contains("https://x.dev"))
+        XCTAssertFalse(links.contains("https://in.code"), "code spans are not linked")
+    }
+
     func testHistoryKeepsLocallyTypedMessages() async {
         let vm = await ChatViewModel(client: AgentClient(port: 1, token: ""))
         await MainActor.run {

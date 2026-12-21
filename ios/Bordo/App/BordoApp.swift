@@ -30,7 +30,19 @@ struct RootView: View {
         Group {
             if connection.state == .connected, let client = connection.client {
                 MainTabView(client: client)
-                    .id(ObjectIdentifier(client)) // a new tunnel means fresh view models
+                    .id(ObjectIdentifier(client)) // a different server means fresh view models
+                    .overlay(alignment: .top) {
+                        if connection.reconnecting {
+                            Label("Reconnecting…", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.footnote.weight(.medium))
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                                .background(.ultraThinMaterial, in: Capsule())
+                                .padding(.top, 4)
+                                .transition(.opacity)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .animation(.default, value: connection.reconnecting)
             } else {
                 ServersView()
             }

@@ -24,6 +24,8 @@ final class ConnectionManager: ObservableObject {
     @Published private(set) var profile: ServerProfile?
     @Published private(set) var client: AgentClient?
     @Published var trustRequest: TrustRequest?
+    /// True while the tunnel is being rebuilt behind a screen that stays up (after the phone slept).
+    @Published private(set) var reconnecting = false
 
     private let tunnel = SSHTunnel()
     private var attempt = 0
@@ -39,8 +41,13 @@ final class ConnectionManager: ObservableObject {
         let mine = attempt
         self.profile = profile
         client = nil
-        state = .connecting("Opening SSH to \(profile.host)…")
         let secrets = ServerSecrets.load(profile.id)
+        if profile.transport == .https {
+            await tunnel.stop() // a tunnel left over from another server
+            await connectHTTPS(profile, secrets: secrets, attempt: mine)
+            return
+        }
+        state = .connecting("Opening SSH to \(profile.host)…")
         do {
             let port = try await tunnel.start(profile: profile, secrets: secrets)
             guard mine == attempt else { return }
@@ -61,7 +68,31 @@ final class ConnectionManager: ObservableObject {
             } else if let e = error as? AgentError, e.status == 401 {
                 let t = secrets.agentToken
                 let sent = t.isEmpty ? "no token" : "a token ending …\(t.suffix(4)) (\(t.count) chars)"
-                state = .failed("The agent rejected the token. The app sent \(sent). Compare it with the server's BORDO_AGENT_TOKEN, or read the token again in the server's settings.")
+                state = .failed("The agent rejected the token. The app sent \(sent). Compare it with BORDO_AGENT_TOKEN in the server's deploy .env.")
+            } else {
+                state = .failed(Self.describe(error, profile: profile))
+            }
+        }
+    }
+
+    /// An agent published behind Cloudflare Access: no tunnel, just https with the service-token headers.
+    private func connectHTTPS(_ profile: ServerProfile, secrets: ServerSecrets, attempt mine: Int) async {
+        guard let base = profile.baseURL else {
+            state = .failed("The server address must start with https://")
+            return
+        }
+        state = .connecting("Reaching \(base.host ?? "the agent")…")
+        let c = AgentClient(baseURL: base, token: secrets.agentToken, extraHeaders: secrets.accessHeaders)
+        do {
+            try await c.send("/healthz")
+            try await c.send("/chats")
+            guard mine == attempt else { return }
+            client = c
+            state = .connected
+        } catch {
+            guard mine == attempt else { return }
+            if let e = error as? AgentError, e.status == 401 {
+                state = .failed("The agent rejected the token. Check the agent token for this server.")
             } else {
                 state = .failed(Self.describe(error, profile: profile))
             }
@@ -81,55 +112,16 @@ final class ConnectionManager: ObservableObject {
         await tunnel.stop()
     }
 
-    /// Reconnects if iOS suspended the app long enough for the SSH socket to die.
+    /// Rebuilds the SSH tunnel if iOS suspended the app long enough for its socket to die. The
+    /// screen stays where it is and the same client is pointed at the new tunnel, so the open chat
+    /// and the chat list are not thrown away; only a tunnel that cannot be rebuilt shows an error.
     func resumeIfNeeded() async {
-        guard let profile, state == .connected || isFailedAfterConnect else { return }
-        if !tunnel.isConnected { await connect(profile) }
-    }
-
-    /// Reads `BORDO_INTERNAL_TOKEN` from the server's deploy `.env` over the open SSH session.
-    func readAgentToken(profile: ServerProfile, secrets: ServerSecrets) async throws -> String {
-        let t = SSHTunnel()
-        defer { Task { await t.stop() } }
-        _ = try await t.start(profile: profile, secrets: secrets)
-        let dir = profile.bordoDir.trimmed.replacingOccurrences(of: "'", with: "'\\''")
-        // Never fail or write to stderr: Citadel turns both into opaque errors, so report on stdout instead.
-        let script = """
-        # What the agent is actually running with beats what the .env says now.
-        for dk in "docker" "sudo -n docker"; do
-          c=$($dk ps --filter name=bordo-agent --format '{{.Names}}' 2>/dev/null | head -n1)
-          if [ -n "$c" ]; then
-            v=$($dk exec "$c" printenv BORDO_AGENT_TOKEN 2>/dev/null | tr -d '\\r\\n')
-            if [ -n "$v" ]; then echo "TOKEN:$v"; exit 0; fi
-          fi
-        done
-        for d in '\(dir)' /opt/bordo "$HOME/bordo" "$HOME/.bordo"; do
-          f="$d/deploy/bordo/.env"
-          if [ -f "$f" ]; then
-            if [ -r "$f" ]; then v=$(sed -n 's/^BORDO_INTERNAL_TOKEN=//p' "$f" | head -n1)
-            else v=$(sudo -n sed -n 's/^BORDO_INTERNAL_TOKEN=//p' "$f" 2>/dev/null | head -n1); fi
-            if [ -n "$v" ]; then echo "TOKEN:$v"; exit 0; fi
-            echo "ERR:$f has no BORDO_INTERNAL_TOKEN, or this user can't read it (try the root or install user)"; exit 0
-          fi
-        done
-        f=$(timeout 8 find "$HOME" /opt /srv /home /root /usr/local -maxdepth 6 -path '*/deploy/bordo/.env' 2>/dev/null | head -n1)
-        if [ -n "$f" ]; then
-          v=$(sed -n 's/^BORDO_INTERNAL_TOKEN=//p' "$f" 2>/dev/null | head -n1)
-          [ -z "$v" ] && v=$(sudo -n sed -n 's/^BORDO_INTERNAL_TOKEN=//p' "$f" 2>/dev/null | head -n1)
-          if [ -n "$v" ]; then echo "TOKEN:$v"; exit 0; fi
-          echo "ERR:found $f but can't read a token from it (try the root or install user)"; exit 0
-        fi
-        echo "ERR:no deploy/bordo/.env found under '\(dir)', /opt/bordo or ~/bordo. Set the Bordo install directory under Advanced."
-        """
-        let out: String
-        do { out = try await t.run(script) } catch {
-            throw AgentError(status: 0, message: "Running a command on the server failed (\(error)). The SSH user may not be allowed to run commands.")
+        guard let profile, state == .connected, client != nil else {
+            if let profile, isFailedAfterConnect { await connect(profile) }
+            return
         }
-        if let line = out.split(separator: "\n").first(where: { $0.hasPrefix("TOKEN:") }) {
-            return String(line.dropFirst(6)).trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-        }
-        let err = out.split(separator: "\n").first(where: { $0.hasPrefix("ERR:") }).map { String($0.dropFirst(4)) }
-        throw AgentError(status: 0, message: err ?? "Unexpected reply from the server: \(out.trimmed.prefix(200))")
+        // An https agent has no tunnel to rebuild: URLSession reconnects by itself.
+        if profile.transport == .ssh, !tunnel.isConnected { await reconnectInPlace(profile) }
     }
 
     private var isFailedAfterConnect: Bool {
@@ -137,14 +129,40 @@ final class ConnectionManager: ObservableObject {
         return false
     }
 
+    private func reconnectInPlace(_ profile: ServerProfile) async {
+        guard !reconnecting, let client else { return }
+        reconnecting = true
+        defer { reconnecting = false }
+        let secrets = ServerSecrets.load(profile.id)
+        var lastError: Error?
+        for delay in [0, 1, 2, 4] {
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            guard state == .connected else { return } // the user disconnected meanwhile
+            do {
+                let port = try await tunnel.start(profile: profile, secrets: secrets)
+                client.retarget(port: port)
+                try await client.send("/healthz")
+                return
+            } catch {
+                lastError = error
+            }
+        }
+        await tunnel.stop()
+        state = .failed(lastError.map { Self.describe($0, profile: profile) } ?? "The SSH connection was lost.")
+    }
+
     private func tunnelDropped() {
-        guard state == .connected else { return }
-        state = .failed("The SSH connection was lost.")
+        // A drop while we are rebuilding the tunnel ourselves is expected; otherwise rebuild it.
+        guard state == .connected, !reconnecting, let profile, profile.transport == .ssh else { return }
+        Task { await reconnectInPlace(profile) }
     }
 
     static func describe(_ error: Error, profile: ServerProfile) -> String {
         if let e = error as? LocalizedError, let d = e.errorDescription { return d }
         let ns = error as NSError
+        if profile.transport == .https, ns.domain == NSURLErrorDomain {
+            return "Couldn't reach \(profile.baseURL?.host ?? profile.url). Check the address and that the phone has network access."
+        }
         if ns.domain == NSPOSIXErrorDomain || ns.domain == NSURLErrorDomain {
             return "Couldn't reach \(profile.host):\(profile.sshPort). Check the address and that the phone has network access."
         }

@@ -20,7 +20,7 @@ struct ToolCard: View {
         "code_checkout": "Checking out code", "code_read_file": "Reading", "code_write_file": "Writing",
         "code_edit_file": "Editing", "code_commit_push": "Pushing branch", "deploy": "Deploying", "build_trigger": "Starting build", "deep_research": "Researching",
     ]
-    private static let alwaysOpen: Set<String> = ["code_diff", "code_commit_push", "code_open_pr", "region_add", "deploy", "rollback", "build_trigger"]
+    static let alwaysOpen: Set<String> = ["code_diff", "code_commit_push", "code_open_pr", "region_add", "deploy", "rollback", "build_trigger"]
 
     private static func icon(_ name: String) -> String {
         switch true {
@@ -35,9 +35,11 @@ struct ToolCard: View {
         }
     }
 
-    private var title: String {
+    private var title: String { Self.title(for: tool) }
+
+    static func title(for tool: ToolActivity) -> String {
         let pretty = tool.name.replacingOccurrences(of: "_", with: " ")
-        let base = tool.status == .running ? (Self.running[tool.name] ?? (Self.labels[tool.name] ?? pretty) + "…") : (Self.labels[tool.name] ?? pretty)
+        let base = tool.status == .running ? (running[tool.name] ?? (labels[tool.name] ?? pretty) + "…") : (labels[tool.name] ?? pretty)
         let target = [tool.input["path"], tool.input["query"], tool.input["name"], tool.input["region"], tool.input["question"]].compactMap { $0.string?.nonEmpty }.first
         let full = target.map { "\(base) \($0)" } ?? base
         return tool.status == .error ? "\(full) — failed" : full

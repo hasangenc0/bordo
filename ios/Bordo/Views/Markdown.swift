@@ -242,6 +242,7 @@ enum MD {
     /// Inline Markdown (bold, italic, strike, links, code) with code spans in monospace on a tint.
     static func inline(_ s: String) -> AttributedString {
         var a = (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+        autolink(&a)
         for run in a.runs {
             if run.inlinePresentationIntent?.contains(.code) == true {
                 a[run.range].font = .system(.footnote, design: .monospaced)
@@ -253,5 +254,19 @@ enum MD {
             }
         }
         return a
+    }
+
+    /// `AttributedString(markdown:)` only links `[text](url)`; models also write bare https:// URLs.
+    /// Link those too (http/https only), leaving code spans and existing links alone.
+    private static func autolink(_ a: inout AttributedString) {
+        let plain = String(a.characters)
+        guard plain.contains("http"), let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return }
+        for m in detector.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) {
+            guard let url = m.url, url.scheme == "http" || url.scheme == "https",
+                  let range = Range(m.range, in: a) else { continue }
+            let run = a[range]
+            if run.runs.contains(where: { $0.link != nil || $0.inlinePresentationIntent?.contains(.code) == true }) { continue }
+            a[range].link = url
+        }
     }
 }

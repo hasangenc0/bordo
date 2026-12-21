@@ -28,6 +28,20 @@ targets:
     type: application
     platform: iOS
     sources: [Bordo]
+    postBuildScripts:
+      # The static first-boot script the server runs (deploy/boot) is shipped inside the app so it
+      # can be embedded in user data. A copy rather than a project reference, so the build still
+      # works (with a warning, and the app reporting the script missing) where the file is absent.
+      - name: Bundle first-boot script
+        basedOnDependencyAnalysis: false
+        script: |
+          src="${SRCROOT}/../deploy/boot/first-boot.sh"
+          if [ -f "$src" ]; then
+            mkdir -p "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
+            cp "$src" "${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/first-boot.sh"
+          else
+            echo "warning: deploy/boot/first-boot.sh not found; the app cannot build user data"
+          fi
     entitlements:
       path: Bordo/Bordo.entitlements
       properties:

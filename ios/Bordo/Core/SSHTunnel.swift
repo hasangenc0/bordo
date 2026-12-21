@@ -76,13 +76,6 @@ final class SSHTunnel: @unchecked Sendable {
         try? await c?.close()
     }
 
-    /// Runs a command on the server (used to read the agent token). Output is capped.
-    func run(_ command: String) async throws -> String {
-        guard let client else { throw TunnelError.notConnected }
-        let buf = try await client.executeCommand(command, maxResponseSize: 64 * 1024)
-        return String(buffer: buf)
-    }
-
     // MARK: Loopback listener
 
     private func startListener() async throws -> UInt16 {
