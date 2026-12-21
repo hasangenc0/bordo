@@ -17,16 +17,28 @@ What it does:
 
 - Creates a Cloud Firewall with **no inbound rules**. The server reaches out (for example to a
   Cloudflare Tunnel) and nothing listens to the internet. `--allow-ssh` adds TCP 22 only.
-- Creates the server with a first-boot script (cloud-init) that installs Docker and the bordo CLI,
-  sets up secrets, and starts the stack.
-- Prints a one-time **pairing code** for your phone. Only the code's hash is given to the server.
+- Creates the server with boot data (cloud-init): a small static script that installs Docker and the
+  bordo CLI, and a JSON file of settings. The script then runs `bordo boot`, which sets up secrets
+  and starts the stack. The format is the same one the phone app emits, so a server made from the
+  app and one made here boot identically (see `docs/internal/boot-contract.md`).
+- Prints a one-time **pairing code** (16 characters) for your phone. Only the code's hash is given
+  to the server.
 - Waits for the server to start, and, with `--public-url`, for the agent to answer on that address.
 
 Running it again with the same `--name` reuses the server. Everything it creates carries the label
 `managed-by=bordo-provision`. `bordo provision destroy --name bordo` deletes only labeled servers
 and asks you to type the name first.
 
-`bordo provision hetzner --dry-run` prints the first-boot script without calling Hetzner.
+`bordo provision hetzner --dry-run` prints the boot data, decoded and with secrets shown as
+`<redacted>`, without calling Hetzner.
+
+Flags: `--name`, `--location`, `--type`, `--image`, `--allow-ssh`, `--ssh-key`, `--public-url`,
+`--cloudflare-hostname`, `--cli-version` (pin the CLI release installed on the server),
+`--llm-key-from-env` with `--llm-provider deepseek|anthropic`, `--timeout`, `--dry-run`.
+
+**Removed:** `--secrets-script` (a shell snippet that replaced the secrets step). The first-boot
+script is now static and the logic lives in `bordo boot`, so there is nothing to splice into. If you
+need other secrets on the server, add them afterwards with `bordo secrets set`.
 
 Defaults: `cx23` (4 GB RAM, 40 GB disk), `ubuntu-24.04`, `fsn1`. Bordo needs at least 25 GB of disk.
 
@@ -35,9 +47,12 @@ Defaults: `cx23` (4 GB RAM, 40 GB disk), `ubuntu-24.04`, `fsn1`. Bordo needs at 
 - The token is used for API calls from your machine only. It is not stored, logged or sent to the
   server.
 - Boot data is readable from the server's metadata service. That is why only a hash is sent by
-  default; `--llm-key-from-env` (which puts your DeepSeek key there so setup finishes unattended)
-  is opt-in.
-- The first-boot log is `/var/log/bordo-bootstrap.log` on the server.
+  default; `--llm-key-from-env` (which puts your DeepSeek or Anthropic key there so setup finishes
+  unattended) is opt-in. The settings file is deleted (overwritten, then removed) once first boot
+  succeeds, but the metadata service keeps serving the original user data.
+- The first-boot log is `/var/log/bordo-bootstrap.log` on the server. If a step fails, it ends with a
+  `bordo boot: FAILED` line; fix the cause and run `bordo boot --config /etc/bordo/boot.json` again
+  (it is safe to repeat).
 - With nothing inbound, `provision` cannot reach the stack to check it. Use `--public-url` once the
   agent is published (see [cloudflare-access.md](cloudflare-access.md)).
 
@@ -58,8 +73,8 @@ Order of events:
 1. A named tunnel and the DNS record for the hostname are created, pointing at the agent
    (`http://bordo-agent:7402` on the stack's network).
 2. The server is created. The tunnel's connector token goes into its boot data.
-3. On first boot the token is written to `/etc/bordo/cloudflared.token` (root only, mode 0600),
-   stored in the stack's secret store as `CLOUDFLARE_TUNNEL_TOKEN`, the file is deleted, and the
+3. On first boot `bordo boot` reads the token from `/etc/bordo/boot.json` (root only, mode 0600),
+   stores it in the stack's secret store as `CLOUDFLARE_TUNNEL_TOKEN`, deletes the file, and the
    stack starts with the compose `cloudflare` profile (`COMPOSE_PROFILES=cloudflare` in `bordo.conf`).
 4. When the agent answers at `https://agent.example.com/healthz`, the command prints the pairing
    code and a `bordo://pair?host=...&code=...` link (the code is also printed right after the server
@@ -71,7 +86,7 @@ deletes the server, then the tunnel and DNS record it created (their ids are kep
 asks before deleting anything, and does not mind a tunnel that is already gone. Re-running with the
 same `--name` reuses the server and does not touch the tunnel.
 
-`--dry-run` shows the first-boot script with the token replaced by `<redacted>`.
+`--dry-run` shows the boot data with the token replaced by `<redacted>`.
 
 ### Security model
 
