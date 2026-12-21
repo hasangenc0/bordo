@@ -184,6 +184,8 @@ struct SecretRequirement: Identifiable, Equatable {
 /// `GET /ops/secrets`: which secrets exist in Infisical, by name. Never a value.
 struct OpsSecrets: Equatable {
     let configured: Bool
+    /// "local" (kept on the server itself) or "infisical". Empty when the agent is older than this field.
+    let backend: String
     let siteURL: String
     let projectID: String
     let environment: String
@@ -193,6 +195,7 @@ struct OpsSecrets: Equatable {
 
     init(json: JSON) {
         configured = json["configured"].bool ?? false
+        backend = json["backend"].str
         siteURL = json["site_url"].str
         projectID = json["project_id"].str
         environment = json["environment"].str
@@ -202,6 +205,7 @@ struct OpsSecrets: Equatable {
     }
 
     var missingRequired: [SecretRequirement] { required.filter { !$0.present } }
+    var isLocal: Bool { backend == "local" }
 
     /// The Infisical web app, if the agent reported a site that is an https URL.
     var infisicalURL: URL? {

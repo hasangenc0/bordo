@@ -537,3 +537,15 @@ final class ConnectSnapshotTests: XCTestCase {
         try XCTUnwrap(img.pngData()).write(to: URL(fileURLWithPath: path))
     }
 }
+
+final class LocalSecretsStatusTests: XCTestCase {
+    func testLocalBackendIsReportedAsConfiguredLocal() {
+        let s = OpsSecrets(json: JSON.parse(#"{"backend":"local","configured":true,"checked":true,"required":[{"name":"BORDO_AGENT_TOKEN","path":"/shared","present":true}],"optional":[]}"#)!)
+        XCTAssertTrue(s.isLocal); XCTAssertTrue(s.configured); XCTAssertTrue(s.missingRequired.isEmpty)
+    }
+
+    func testAnOlderAgentWithoutTheFieldIsNotLocal() {
+        let s = OpsSecrets(json: JSON.parse(#"{"configured":false}"#)!)
+        XCTAssertFalse(s.isLocal); XCTAssertEqual(s.backend, "")
+    }
+}
