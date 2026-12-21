@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/hasangenc0/bordo/cli/internal/cloudflare"
 )
 
 // The Cloudflare Tunnel path of 'bordo provision hetzner'. Everything here is written against the
@@ -31,18 +33,30 @@ type TunnelProvider interface {
 // Destroy treats it, like a nil error, as success.
 var ErrTunnelNotFound = errors.New("tunnel not found")
 
-// newTunnelProvider builds the provider from a Cloudflare API token. INTEGRATION SEAM: replace the
-// body with the real client, e.g. `return cloudflare.New(token)`, when cli/internal/cloudflare lands.
-var newTunnelProvider = func(token string) TunnelProvider { return unwiredProvider{} }
+// newTunnelProvider builds the provider from a Cloudflare bearer token (an API token or an OAuth
+// access token). It is a variable so tests can substitute a fake; the default talks to Cloudflare.
+var newTunnelProvider = func(token string) TunnelProvider { return cloudflareProvider{c: cloudflare.New(token)} }
 
-type unwiredProvider struct{}
+// cloudflareProvider adapts cli/internal/cloudflare to the local TunnelProvider types, so the
+// provision flow stays testable against a fake while the real client is a one-line swap (for
+// example a Bordo-hosted service that hands out name.bordo.app hostnames).
+type cloudflareProvider struct{ c *cloudflare.Client }
 
-var errCFNotWired = errors.New("cloudflare support not wired yet")
-
-func (unwiredProvider) EnsureTunnel(context.Context, TunnelSpec) (TunnelResult, error) {
-	return TunnelResult{}, errCFNotWired
+func (p cloudflareProvider) EnsureTunnel(ctx context.Context, s TunnelSpec) (TunnelResult, error) {
+	r, err := p.c.EnsureTunnel(ctx, cloudflare.TunnelSpec{Name: s.Name, Hostname: s.Hostname, Service: s.Service, AccountID: s.AccountID})
+	if err != nil {
+		return TunnelResult{}, err
+	}
+	return TunnelResult{AccountID: r.AccountID, TunnelID: r.TunnelID, ConnectorToken: r.ConnectorToken, Hostname: r.Hostname, ZoneID: r.ZoneID}, nil
 }
-func (unwiredProvider) DeleteTunnel(context.Context, TunnelResult) error { return errCFNotWired }
+
+func (p cloudflareProvider) DeleteTunnel(ctx context.Context, r TunnelResult) error {
+	err := p.c.DeleteTunnel(ctx, cloudflare.TunnelResult{AccountID: r.AccountID, TunnelID: r.TunnelID, Hostname: r.Hostname, ZoneID: r.ZoneID})
+	if cloudflare.IsNotFound(err) {
+		return ErrTunnelNotFound
+	}
+	return err
+}
 
 const (
 	// agentTunnelService is where cloudflared reaches the agent: both run on the stack's compose network.

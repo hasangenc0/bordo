@@ -48,7 +48,7 @@ struct CloudflareAPI: Sendable {
     static let dnsWriteGroup = "4755a26eedb94da69e1066d98aa820be"
     static let zoneReadGroup = "c8fed203ed3043cba015a93ad1616f1f"
     /// Marks DNS records Bordo created, so an upsert never clobbers someone else's record.
-    static let ownerComment = "managed-by-bordo"
+    static let ownerComment = "managed by bordo"
 
     var transport: HTTPTransport
     var accessToken: @Sendable () async throws -> String

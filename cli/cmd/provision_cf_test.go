@@ -231,10 +231,14 @@ func TestDryRunRedactsTunnelToken(t *testing.T) {
 	}
 }
 
-func TestDefaultTunnelProviderIsUnwired(t *testing.T) {
-	_, err := newTunnelProvider("x").EnsureTunnel(context.Background(), TunnelSpec{})
-	if err == nil || !strings.Contains(err.Error(), "not wired yet") {
-		t.Fatalf("err = %v", err)
+func TestDefaultTunnelProviderIsTheRealClient(t *testing.T) {
+	p := newTunnelProvider("x")
+	if _, ok := p.(cloudflareProvider); !ok {
+		t.Fatalf("default provider is %T, want cloudflareProvider", p)
+	}
+	// An empty request is rejected before any network call.
+	if _, err := p.EnsureTunnel(context.Background(), TunnelSpec{}); err == nil {
+		t.Fatal("empty spec accepted")
 	}
 }
 
