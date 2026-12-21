@@ -8,6 +8,8 @@ struct ChatTab: View {
     @State private var path: [String] = []
     @State private var renaming: ChatSession?
     @State private var newTitle = ""
+    @State private var query = ""
+    @State private var forkDraft: (id: String, text: String)?
 
     init(client: AgentClient) {
         self.client = client
@@ -15,37 +17,46 @@ struct ChatTab: View {
         _vm = StateObject(wrappedValue: ChatViewModel(client: client))
     }
 
+    private var sections: [ChatGrouping.Section] {
+        ChatGrouping.sections(ChatGrouping.filter(chats.value ?? [], query: query))
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             List {
                 if let e = chats.error { ErrorBanner(message: e).listRowInsets(.init()) }
-                ForEach(chats.value ?? []) { c in
-                    NavigationLink(value: c.id) {
-                        HStack(spacing: 12) {
-                            Image(systemName: "bubble.left.fill").foregroundStyle(Theme.gradient).font(.title3)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(c.displayTitle).font(.body.weight(.medium)).lineLimit(1)
-                                Text(Dates.relative(c.updatedAt)).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .cardRow()
-                    .swipeActions {
-                        Button(role: .destructive) { Task { try? await client.deleteChat(c.id); await chats.reload() } } label: { Label("Delete", systemImage: "trash") }
-                        Button { renaming = c; newTitle = c.title } label: { Label("Rename", systemImage: "pencil") }.tint(.blue)
+                ForEach(sections) { section in
+                    Section {
+                        ForEach(section.chats) { c in row(c) }
+                    } header: {
+                        Text(section.title)
+                            .font(.footnote.weight(.semibold)).foregroundStyle(.secondary).textCase(nil)
                     }
                 }
             }
             .listStyle(.plain).screenBackground()
-            .overlay { if (chats.value ?? []).isEmpty && chats.error == nil && !chats.loading { EmptyStateView(icon: "bubble.left.and.bubble.right", title: "No chats yet", hint: "Start one with the compose button.") } }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search chats")
+            .overlay {
+                if sections.isEmpty && chats.error == nil && !chats.loading {
+                    if query.trimmed.isEmpty {
+                        EmptyStateView(icon: "bubble.left.and.bubble.right", title: "No chats yet", hint: "Start one with the compose button.")
+                    } else {
+                        ContentUnavailableView.search(text: query)
+                    }
+                }
+            }
             .navigationTitle("Chat")
             .toolbar {
-                ToolbarItem(placement: .primaryAction) { Button { path = [""] } label: { Image(systemName: "square.and.pencil") } }
+                ToolbarItem(placement: .primaryAction) {
+                    Button { path = [""] } label: { Image(systemName: "square.and.pencil") }
+                        .accessibilityLabel("New chat")
+                }
             }
             .navigationDestination(for: String.self) { id in
-                ChatView(vm: vm, chatID: id.isEmpty ? nil : id, title: chats.value?.first { $0.id == id }?.displayTitle ?? "New chat")
+                ChatView(vm: vm, chatID: id.isEmpty ? nil : id,
+                         title: chats.value?.first { $0.id == id }?.displayTitle ?? "New chat",
+                         initialDraft: forkDraft?.id == id ? forkDraft?.text : nil,
+                         onFork: openFork)
             }
             .refreshable { await chats.reload() }
             .task { await chats.poll(every: 15) }
@@ -66,13 +77,70 @@ struct ChatTab: View {
             Task { try? await Task.sleep(for: .milliseconds(400)); await vm.send(prompt) }
         }
     }
+
+    private func row(_ c: ChatSession) -> some View {
+        NavigationLink(value: c.id) {
+            HStack(spacing: 12) {
+                Image(systemName: "bubble.left.fill").foregroundStyle(Theme.gradient).font(.title3)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(c.displayTitle).font(.body.weight(.medium)).lineLimit(1)
+                    Text(Dates.relative(c.updatedAt)).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .buttonStyle(.plain)
+        .cardRow()
+        .swipeActions {
+            Button(role: .destructive) { delete(c) } label: { Label("Delete", systemImage: "trash") }
+            Button { rename(c) } label: { Label("Rename", systemImage: "pencil") }.tint(.blue)
+        }
+        .contextMenu {
+            Button { rename(c) } label: { Label("Rename", systemImage: "pencil") }
+            Button(role: .destructive) { delete(c) } label: { Label("Delete", systemImage: "trash") }
+        }
+    }
+
+    /// Leave this chat and open the fork with the message ready to edit. The pop comes first so the
+    /// old screen's teardown can't close the socket the fork is about to open.
+    private func openFork(_ id: String, _ text: String) {
+        forkDraft = (id, text)
+        Task {
+            await chats.reload()
+            path = []
+            try? await Task.sleep(for: .milliseconds(350))
+            path = [id]
+        }
+    }
+
+    private func rename(_ c: ChatSession) { renaming = c; newTitle = c.title }
+
+    private func delete(_ c: ChatSession) {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Task { try? await client.deleteChat(c.id); await chats.reload() }
+    }
 }
 
 struct ChatView: View {
     @ObservedObject var vm: ChatViewModel
     let chatID: String?
     let title: String
+    var initialDraft: String? = nil
+    var onFork: ((String, String) -> Void)? = nil
     @Environment(\.scenePhase) private var scenePhase
+
+    /// True while the newest content is on screen. New content only pulls the view down when it
+    /// is; once the reader scrolls up to look at something, it stays put and a button offers the way back.
+    @State private var follow = true
+    /// Set briefly when content is added, so the bottom marker being pushed off-screen by that
+    /// growth isn't mistaken for the reader scrolling away.
+    @State private var grew = false
+    @State private var scrollRequest = 0
+    @State private var prefill: String?
+    /// The message being rewritten; sending replaces it and what followed.
+    @State private var editing: String?
+
+    private static let bottom = "bottom"
 
     private let suggestions: [(String, String)] = [
         ("shippingbox", "What apps do I have running?"),
@@ -81,24 +149,83 @@ struct ChatView: View {
         ("arrow.triangle.pull", "Add a /health endpoint to my app and open a PR"),
     ]
 
+    private var pending: [ActionEvent] { vm.actions.filter { $0.status == .pending } }
+
     var body: some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         if vm.messages.isEmpty { welcome }
-                        ForEach(vm.messages) { m in MessageRow(message: m).equatable().id(m.id) }
-                        ForEach(vm.actions.filter { $0.status == .pending }) { a in ApprovalCard(action: a, vm: vm) }
-                        if vm.busy { HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Working…").font(.footnote).foregroundStyle(.secondary) }.padding(.leading, 2).id("busy") }
+                        ForEach(ToolGrouping.items(vm.messages)) { item in
+                            switch item {
+                            case .tools(_, let group):
+                                ToolGroupCard(messages: group).id(item.id)
+                                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 10)), removal: .opacity))
+                            case .message(let m):
+                                MessageRow(message: m, showActions: m.id == vm.lastReplyID && !vm.busy,
+                                           canAct: !vm.busy && vm.chatID != nil, actions: userActions)
+                                    .equatable().id(m.id)
+                                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 10)), removal: .opacity))
+                            }
+                        }
+                        ForEach(pending) { a in ApprovalCard(action: a, vm: vm) }
+                        if vm.busy {
+                            ThinkingIndicator(status: vm.statusLine, started: vm.turnStart, usage: vm.liveUsage).id("busy").transition(.opacity)
+                        }
+                        Color.clear.frame(height: 1).id(Self.bottom)
+                            .onAppear { follow = true }
+                            .onDisappear { if !grew { follow = false } }
                     }
                     .padding(.horizontal, 16).padding(.vertical, 12)
                     .environment(\.genUISend) { text in Task { await vm.send(text) } }
+                    .animation(.snappy(duration: 0.25), value: vm.messages.count)
+                    .animation(.snappy(duration: 0.2), value: vm.busy)
                 }
+                .defaultScrollAnchor(vm.messages.isEmpty ? .top : .bottom)
                 .scrollDismissesKeyboard(.interactively)
-                .onChange(of: vm.messages.last?.id) { _, _ in withAnimation { proxy.scrollTo(vm.busy ? "busy" : vm.messages.last?.id, anchor: .bottom) } }
-                .onChange(of: vm.messages.last?.content) { _, _ in proxy.scrollTo(vm.messages.last?.id, anchor: .bottom) }
+                .overlay(alignment: .bottom) {
+                    if !follow {
+                        Button { follow = true; scroll(proxy) } label: {
+                            Image(systemName: "arrow.down")
+                                .font(.footnote.weight(.bold)).foregroundStyle(.primary)
+                                .frame(width: 36, height: 36)
+                                .background(.regularMaterial, in: Circle())
+                                .overlay(Circle().stroke(Color(.separator).opacity(0.5), lineWidth: 0.5))
+                                .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                        }
+                        .accessibilityLabel("Scroll to latest")
+                        .padding(.bottom, 10)
+                        .transition(.scale(scale: 0.8).combined(with: .opacity))
+                    }
+                }
+                .animation(.snappy(duration: 0.2), value: follow)
+                .onChange(of: vm.messages.count) { _, _ in contentGrew(proxy) }
+                .onChange(of: vm.busy) { _, _ in contentGrew(proxy) }
+                .onChange(of: pending.count) { _, _ in contentGrew(proxy) }
+                .onChange(of: scrollRequest) { _, _ in follow = true; scroll(proxy) }
             }
-            Composer(busy: vm.busy) { text in Task { await vm.send(text) } }
+            if editing != nil {
+                HStack(spacing: 8) {
+                    Image(systemName: "pencil")
+                    Text("Editing message").font(.footnote.weight(.medium))
+                    Spacer()
+                    Button { editing = nil; prefill = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                        .accessibilityLabel("Cancel edit")
+                }
+                .foregroundStyle(Theme.accent)
+                .padding(.horizontal, 20).padding(.vertical, 8)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            Composer(busy: vm.busy, commands: vm.commands, prefill: $prefill, onStop: { vm.stop() }) { text in
+                scrollRequest += 1
+                if let id = editing {
+                    editing = nil
+                    Task { await vm.resend(from: id, text: text) }
+                } else {
+                    Task { await vm.send(text) }
+                }
+            }
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
@@ -109,10 +236,52 @@ struct ChatView: View {
                     if chatID != nil { Text(vm.connected ? "Connected" : "Connecting…").font(.caption2).foregroundStyle(vm.connected ? .green : .orange) }
                 }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                if !vm.messages.isEmpty { ConversationMenu(title: title, messages: vm.messages) }
+            }
         }
-        .onAppear { vm.open(chatID) }
+        .sensoryFeedback(.success, trigger: vm.busy) { old, new in old && !new }
+        .sensoryFeedback(.warning, trigger: pending.count) { old, new in new > old }
+        .animation(.snappy(duration: 0.2), value: editing)
+        .onAppear {
+            vm.open(chatID)
+            if let d = initialDraft { prefill = d }
+        }
+        .task { await vm.loadCommands() }
         .onDisappear { vm.close() }
-        .onChange(of: scenePhase) { _, p in if p == .active { vm.resume() } }
+        .onChange(of: scenePhase) { _, p in
+            // A locked phone keeps the socket open for a while, and the agent sends no push while a
+            // client is attached. Letting go in the background lets it notify; the run carries on.
+            if p == .active { vm.resume() } else if p == .background { vm.close() }
+        }
+    }
+
+    private var userActions: MessageActions {
+        MessageActions(
+            edit: { m in editing = m.id; prefill = m.content },
+            retry: { m in
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                scrollRequest += 1
+                Task { await vm.resend(from: m.id, text: m.content) }
+            },
+            fork: { m in
+                Task {
+                    guard let s = await vm.fork(from: m.id) else { return }
+                    UINotificationFeedbackGenerator().notificationOccurred(.success)
+                    onFork?(s.id, m.content)
+                }
+            },
+            retryDelivery: { m in vm.retryUndelivered(m.id) })
+    }
+
+    private func contentGrew(_ proxy: ScrollViewProxy) {
+        grew = true
+        if follow { scroll(proxy) }
+        Task { try? await Task.sleep(for: .milliseconds(400)); grew = false }
+    }
+
+    private func scroll(_ proxy: ScrollViewProxy) {
+        withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(Self.bottom, anchor: .bottom) }
     }
 
     private var welcome: some View {
@@ -122,12 +291,18 @@ struct ChatView: View {
                 .frame(width: 68, height: 68)
                 .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .shadow(color: Theme.accent.opacity(0.35), radius: 16, y: 8)
+            Text(Greeting.text(hour: Calendar.current.component(.hour, from: Date())))
+                .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
             Text("What do you want to build?").font(.title2.bold()).multilineTextAlignment(.center)
             Text("Create apps, ship them to your regions, check metrics, or change code.")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 .padding(.bottom, 6)
             ForEach(suggestions, id: \.1) { icon, text in
-                Button { Task { await vm.send(text) } } label: {
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    scrollRequest += 1
+                    Task { await vm.send(text) }
+                } label: {
                     HStack(spacing: 12) {
                         Image(systemName: icon).foregroundStyle(Theme.accent).frame(width: 24)
                         Text(text).font(.subheadline).foregroundStyle(.primary).multilineTextAlignment(.leading)
@@ -141,59 +316,243 @@ struct ChatView: View {
     }
 }
 
+/// Share or copy the whole conversation as Markdown.
+struct ConversationMenu: View {
+    let title: String
+    let messages: [ChatMessage]
+
+    var body: some View {
+        let text = Transcript.markdown(title: title, messages: messages)
+        Menu {
+            ShareLink(item: text, subject: Text(title)) { Label("Share conversation", systemImage: "square.and.arrow.up") }
+            Button {
+                UIPasteboard.general.string = text
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+            } label: { Label("Copy conversation", systemImage: "doc.on.doc") }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .accessibilityLabel("Conversation actions")
+    }
+}
+
+/// Three pulsing dots plus what the agent is doing, instead of a bare spinner.
+struct ThinkingIndicator: View {
+    let status: String?
+    var started: Date? = nil
+    var usage: TurnUsage? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 8) {
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { ctx in
+                let t = ctx.date.timeIntervalSinceReferenceDate
+                HStack(spacing: 4) {
+                    ForEach(0..<3, id: \.self) { i in
+                        let p = reduceMotion ? 1 : (sin(t * 4 - Double(i) * 0.8) + 1) / 2
+                        Circle().fill(Theme.accent).frame(width: 6, height: 6)
+                            .opacity(0.3 + 0.7 * p).scaleEffect(0.75 + 0.35 * p)
+                    }
+                }
+            }
+            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                Text(Self.line(status: status, started: started, usage: usage, now: ctx.date))
+                    .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    .contentTransition(.opacity).animation(.default, value: status)
+            }
+        }
+        .padding(.leading, 2).padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(status ?? "Thinking")
+    }
+}
+
+extension ThinkingIndicator {
+    /// "Reading Dockerfile · 5m 22s · ↓ 33.1k tokens": what it is doing, how long, how much it has written.
+    static func line(status: String?, started: Date?, usage: TurnUsage?, now: Date) -> String {
+        var parts = [status ?? "Thinking…"]
+        if let started, now.timeIntervalSince(started) >= 3 { parts.append(elapsed(now.timeIntervalSince(started))) }
+        if let usage, usage.outputTokens > 0 { parts.append("↓ \(TurnUsage.compact(usage.outputTokens)) tokens") }
+        return parts.joined(separator: " · ")
+    }
+
+    static func elapsed(_ s: TimeInterval) -> String {
+        let n = Int(s)
+        return n >= 60 ? "\(n / 60)m \(n % 60)s" : "\(n)s"
+    }
+}
+
 /// Owns the draft text. Typing only re-renders this view; the message list above never sees it.
 struct Composer: View {
     let busy: Bool
+    var commands: [SlashCommand] = []
+    @Binding var prefill: String?
+    var onStop: (() -> Void)? = nil
     let onSend: (String) -> Void
     @State private var draft = ""
+    @State private var focusTick = 0
+
+    private func applyPrefill() {
+        guard let text = prefill else { return }
+        draft = text
+        if !text.isEmpty { focusTick += 1 }
+        prefill = nil
+    }
 
     private var canSend: Bool { !draft.trimmed.isEmpty && !busy }
+    private var suggestions: [SlashCommand] { SlashCommands.matching(draft, in: commands) }
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            GrowingTextView(text: $draft, placeholder: "Ask Bordo…")
-                .padding(.leading, 16)
-            Button {
-                let t = draft
-                draft = ""
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                onSend(t)
-            } label: {
-                Image(systemName: busy ? "ellipsis" : "arrow.up")
-                    .font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
-                    .background(canSend ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color(.systemGray3)), in: Circle())
+        VStack(spacing: 0) {
+            if !suggestions.isEmpty {
+                SlashMenu(commands: suggestions) { c in
+                    draft = c.insertion
+                    focusTick += 1
+                }
             }
-            .disabled(!canSend)
-            .padding(.trailing, 6).padding(.bottom, 6)
+            bar
+        }
+        .animation(.snappy(duration: 0.18), value: suggestions.isEmpty)
+    }
+
+    private var bar: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            GrowingTextView(text: $draft, placeholder: "Ask Bordo…", focusTick: focusTick)
+                .padding(.leading, 16)
+            if busy, let onStop {
+                Button {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    onStop()
+                } label: {
+                    Image(systemName: "stop.fill")
+                        .font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .background(AnyShapeStyle(Theme.gradient), in: Circle())
+                }
+                .accessibilityLabel("Stop the agent")
+                .padding(.trailing, 6).padding(.bottom, 6)
+            } else {
+                Button {
+                    let t = draft
+                    draft = ""
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    onSend(t)
+                } label: {
+                    Image(systemName: busy ? "ellipsis" : "arrow.up")
+                        .font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .background(canSend ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color(.systemGray3)), in: Circle())
+                        .scaleEffect(canSend ? 1 : 0.92)
+                }
+                .disabled(!canSend)
+                .accessibilityLabel("Send")
+                .animation(.snappy(duration: 0.18), value: canSend)
+                .padding(.trailing, 6).padding(.bottom, 6)
+            }
         }
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color(.separator).opacity(0.5), lineWidth: 0.5))
         .padding(.horizontal, 12).padding(.vertical, 8)
         .background(Color(.systemBackground))
+        .onChange(of: prefill) { _, _ in applyPrefill() }
+        .onAppear { applyPrefill() }
     }
+}
+
+/// What a long-press on one of your messages can do.
+struct MessageActions {
+    var edit: (ChatMessage) -> Void
+    var retry: (ChatMessage) -> Void
+    var fork: (ChatMessage) -> Void
+    /// Send a message again that the agent never acknowledged.
+    var retryDelivery: (ChatMessage) -> Void = { _ in }
 }
 
 struct MessageRow: View, Equatable {
     let message: ChatMessage
+    var showActions = false
+    /// False while the agent is working (or the chat isn't saved yet): editing then would race it.
+    var canAct = false
+    var actions: MessageActions? = nil
+
+    static func == (a: MessageRow, b: MessageRow) -> Bool {
+        a.message == b.message && a.showActions == b.showActions && a.canAct == b.canAct
+    }
 
     var body: some View {
         if let tool = message.tool {
             ToolCard(tool: tool)
         } else if message.role == .user {
+            VStack(alignment: .trailing, spacing: 3) {
             HStack {
                 Spacer(minLength: 48)
                 Text(message.content)
-                    .textSelection(.enabled)
                     .padding(.horizontal, 14).padding(.vertical, 9)
                     .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                     .foregroundStyle(.white)
+                    .contextMenu {
+                        Button { copy(message.content) } label: { Label("Copy", systemImage: "doc.on.doc") }
+                        if let actions, canAct {
+                            Divider()
+                            Button { actions.retry(message) } label: { Label("Retry", systemImage: "arrow.clockwise") }
+                            Button { actions.edit(message) } label: { Label("Edit", systemImage: "pencil") }
+                            Button { actions.fork(message) } label: { Label("Fork into new chat", systemImage: "arrow.triangle.branch") }
+                        }
+                    }
+            }
+            switch message.delivery {
+            case .delivered: EmptyView()
+            case .sending:
+                Text("Sending…").font(.caption2).foregroundStyle(.secondary)
+            case .failed:
+                Button { actions?.retryDelivery(message) } label: {
+                    Label("Not delivered. Tap to retry", systemImage: "exclamationmark.circle").font(.caption2)
+                }
+                .foregroundStyle(.red)
+            }
             }
         } else if message.isError {
             ErrorBanner(message: message.content)
         } else {
-            MarkdownText(text: message.content)
+            VStack(alignment: .leading, spacing: 6) {
+                MarkdownText(text: message.content)
+                if let usage = message.usage {
+                    Text(usage.summary).font(.caption2).foregroundStyle(.secondary)
+                        .contextMenu { Text(usage.detail) }
+                }
+                if showActions { ReplyActions(text: message.content) }
+            }
+            .transition(.opacity)
         }
+    }
+
+    private func copy(_ s: String) {
+        UIPasteboard.general.string = s
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+}
+
+/// Copy and share under the latest reply, like Claude's app.
+struct ReplyActions: View {
+    let text: String
+    @State private var copied = false
+
+    var body: some View {
+        HStack(spacing: 18) {
+            Button {
+                UIPasteboard.general.string = text
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                withAnimation { copied = true }
+                Task { try? await Task.sleep(for: .seconds(1.5)); withAnimation { copied = false } }
+            } label: {
+                Image(systemName: copied ? "checkmark" : "doc.on.doc").contentTransition(.symbolEffect(.replace))
+            }
+            .accessibilityLabel(copied ? "Copied" : "Copy reply")
+            ShareLink(item: text) { Image(systemName: "square.and.arrow.up") }
+                .accessibilityLabel("Share reply")
+        }
+        .font(.footnote).foregroundStyle(.secondary).buttonStyle(.plain)
+        .padding(.top, 2)
     }
 }
 

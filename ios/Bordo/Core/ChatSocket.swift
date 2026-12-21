@@ -2,7 +2,7 @@ import Foundation
 
 /// A frame from the agent's `/ws/chat` socket (see agent/internal/server/types.go).
 struct ChatFrame {
-    enum Kind: String { case message, tool_call, tool_result, done, error, history, action }
+    enum Kind: String { case message, tool_call, tool_result, usage, done, error, history, action, running, ack }
     let kind: Kind
     let json: JSON
 
@@ -16,13 +16,21 @@ final class ChatSocket: @unchecked Sendable {
     private let task: URLSessionWebSocketTask
     let frames: AsyncStream<ChatFrame>
 
-    init(client: AgentClient, chatID: String) {
-        var comps = URLComponents(string: client.baseURL.absoluteString.replacingOccurrences(of: "http://", with: "ws://") + "/ws/chat")!
+    /// The socket's address: ws:// to the tunnel, wss:// to an https agent. Credentials travel in
+    /// headers, never in the URL, so they do not end up in proxy or server logs.
+    static func url(base: URL, chatID: String) -> URL {
+        var comps = URLComponents(string: base.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/ws/chat")!
+        comps.scheme = comps.scheme == "https" ? "wss" : "ws"
         comps.queryItems = [URLQueryItem(name: "chat_id", value: chatID)]
-        if !client.token.isEmpty { comps.queryItems?.append(URLQueryItem(name: "token", value: client.token)) }
+        return comps.url!
+    }
+
+    init(client: AgentClient, chatID: String) {
+        var req = URLRequest(url: Self.url(base: client.baseURL, chatID: chatID))
+        for (k, v) in client.authHeaders() { req.setValue(v, forHTTPHeaderField: k) }
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.connectionProxyDictionary = [:]
-        let t = URLSession(configuration: cfg).webSocketTask(with: comps.url!)
+        if AgentClient.isLoopback(client.baseURL) { cfg.connectionProxyDictionary = [:] }
+        let t = URLSession(configuration: cfg).webSocketTask(with: req)
         task = t
         frames = AsyncStream { cont in
             func loop() {
@@ -50,8 +58,15 @@ final class ChatSocket: @unchecked Sendable {
         t.resume()
     }
 
-    func send(_ text: String) async throws {
-        let payload: JSON = ["type": "message", "content": .string(text)]
+    func send(_ text: String, clientID: String) async throws {
+        let payload: JSON = ["type": "message", "content": .string(text), "client_id": .string(clientID)]
+        let data = try JSONEncoder().encode(payload)
+        try await task.send(.string(String(decoding: data, as: UTF8.self)))
+    }
+
+    /// Ask the agent to abandon the turn in progress; it answers with a final `done` frame.
+    func sendStop() async throws {
+        let payload: JSON = ["type": "stop"]
         let data = try JSONEncoder().encode(payload)
         try await task.send(.string(String(decoding: data, as: UTF8.self)))
     }

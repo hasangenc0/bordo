@@ -22,7 +22,7 @@ struct ServersView: View {
                                 Avatar(name: p.displayName)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(p.displayName).font(.headline).foregroundStyle(.primary)
-                                    Text("\(p.username)@\(p.host):\(p.sshPort)").font(.caption).foregroundStyle(.secondary)
+                                    Text(p.transport == .https ? (p.baseURL?.host ?? p.url) : "\(p.username)@\(p.host):\(p.sshPort)").font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 if case .connecting(let step) = connection.state, connection.profile?.id == p.id {
@@ -47,7 +47,7 @@ struct ServersView: View {
                 }
             }
             .listStyle(.plain).screenBackground()
-            .overlay { if profiles.profiles.isEmpty { EmptyStateView(icon: "server.rack", title: "No servers yet", hint: "Tap + and add the machine that runs Bordo. The app connects over SSH, so no ports need to be opened.") } }
+            .overlay { if profiles.profiles.isEmpty { EmptyStateView(icon: "server.rack", title: "No servers yet", hint: "Tap + and add the machine that runs Bordo. The app connects over SSH, or over https when the server is published behind Cloudflare Access.") } }
             .navigationTitle("Bordo")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) { Button { creating = true } label: { Image(systemName: "plus") } }
@@ -79,10 +79,8 @@ struct ServerEditView: View {
     @State private var portText: String
     @State private var agentPortText: String
     @State private var importing = false
-    @State private var busy = false
     @State private var message: String?
     @State private var isError = false
-    @State private var unknownKey: (fingerprint: String, openSSH: String)?
 
     init(profile: ServerProfile) {
         _profile = State(initialValue: profile)
@@ -96,63 +94,78 @@ struct ServerEditView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Server") {
-                    TextField("Name (optional)", text: $profile.name)
-                    TextField("Host or IP", text: $profile.host)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                    TextField("SSH port", text: $portText).keyboardType(.numberPad)
-                    TextField("SSH user", text: $profile.username)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                Section {
+                    Picker("Connect over", selection: $profile.transport) {
+                        ForEach(ServerProfile.Transport.allCases) { Text($0.rawValue).tag($0) }
+                    }.pickerStyle(.segmented)
+                } footer: {
+                    Text(profile.transport == .https
+                         ? "Use this when the agent is published behind Cloudflare Access: no SSH and no open ports."
+                         : "Connects through an SSH tunnel to the machine that runs Bordo.")
                 }
 
-                Section("Sign in") {
-                    Picker("Method", selection: $profile.auth) {
-                        ForEach(ServerProfile.Auth.allCases) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented)
+                if profile.transport == .https {
+                    Section("Server") {
+                        TextField("Name (optional)", text: $profile.name)
+                        TextField("Address, e.g. https://agent.example.com", text: $profile.url)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                    }
+                    Section {
+                        TextField("Access client ID", text: $secrets.accessID)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        SecureField("Access client secret", text: $secrets.accessSecret)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    } header: {
+                        Text("Cloudflare Access")
+                    } footer: {
+                        Text("A service token that Cloudflare Access accepts for this address. Kept in the Keychain.")
+                    }
+                } else {
+                    Section("Server") {
+                        TextField("Name (optional)", text: $profile.name)
+                        TextField("Host or IP", text: $profile.host)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                        TextField("SSH port", text: $portText).keyboardType(.numberPad)
+                        TextField("SSH user", text: $profile.username)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    }
 
-                    if profile.auth == .password {
-                        SecureField("Password", text: $secrets.password)
-                    } else {
-                        keySection
+                    Section("Sign in") {
+                        Picker("Method", selection: $profile.auth) {
+                            ForEach(ServerProfile.Auth.allCases) { Text($0.rawValue).tag($0) }
+                        }.pickerStyle(.segmented)
+
+                        if profile.auth == .password {
+                            SecureField("Password", text: $secrets.password)
+                        } else {
+                            keySection
+                        }
                     }
                 }
 
                 Section {
                     SecureField("Agent token", text: $secrets.agentToken)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button { Task { await fetchToken() } } label: {
-                        HStack { Text("Read token from server"); if busy { Spacer(); ProgressView() } }
-                    }
-                    .disabled(busy || !canReach)
                 } header: {
                     Text("Agent")
                 } footer: {
-                    Text("This is BORDO_INTERNAL_TOKEN from the server's deploy/bordo/.env. Leave blank if the agent runs without one.")
+                    Text("This is BORDO_AGENT_TOKEN from the server's deploy .env. Paste it once; it is kept in the Keychain. Leave blank if the agent runs without one.")
                 }
 
-                Section("Advanced") {
-                    TextField("Agent port on the server", text: $agentPortText).keyboardType(.numberPad)
-                    TextField("Bordo install directory", text: $profile.bordoDir)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                if profile.transport == .ssh {
+                    Section("Advanced") {
+                        TextField("Agent port on the server", text: $agentPortText).keyboardType(.numberPad)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    }
                 }
 
                 if let message { Section { if isError { ErrorBanner(message: message) } else { Text(message).font(.footnote) } } }
             }
-            .navigationTitle(profile.host.isEmpty ? "Add server" : profile.displayName)
+            .navigationTitle(profile.displayName.isEmpty ? "Add server" : profile.displayName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(!canSave) }
-            }
-            .alert("Trust this server?", isPresented: Binding(get: { unknownKey != nil }, set: { if !$0 { unknownKey = nil } })) {
-                Button("Trust") {
-                    if let k = unknownKey { HostKeyStore.trust(draft.hostKeyID, openSSH: k.openSSH) }
-                    unknownKey = nil
-                    Task { await fetchToken() }
-                }
-                Button("Cancel", role: .cancel) { unknownKey = nil }
-            } message: {
-                Text("First connection to \(profile.host).\n\nHost key fingerprint:\n\(unknownKey?.fingerprint ?? "")")
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .text, .plainText]) { result in
                 guard case .success(let url) = result else { return }
@@ -190,9 +203,6 @@ struct ServerEditView: View {
         }
     }
 
-    private var canReach: Bool {
-        draft.isComplete && (profile.auth == .password ? !secrets.password.isEmpty : !secrets.privateKey.isEmpty)
-    }
     private var canSave: Bool { draft.isComplete }
 
     /// The profile with the text-field ports applied.
@@ -206,23 +216,6 @@ struct ServerEditView: View {
     private func save() {
         profiles.upsert(draft, secrets: secrets)
         dismiss()
-    }
-
-    private func fetchToken() async {
-        busy = true; message = nil
-        defer { busy = false }
-        do {
-            secrets.agentToken = try await connection.readAgentToken(profile: draft, secrets: secrets)
-            // Persist right away for an already-saved server; forgetting to tap Save left the old token in use.
-            if profiles.profiles.contains(where: { $0.id == profile.id }) { profiles.upsert(draft, secrets: secrets) }
-            show("Token read from the server (ends …\(secrets.agentToken.suffix(4)), \(secrets.agentToken.count) chars). \(profiles.profiles.contains(where: { $0.id == profile.id }) ? "Saved." : "Tap Save to keep it.")", error: false)
-        } catch let issue as HostKeyIssue {
-            if case .unknown(let openSSH, let fp) = issue {
-                unknownKey = (fp, openSSH)
-            } else { show(issue.localizedDescription, error: true) }
-        } catch {
-            show(ConnectionManager.describe(error, profile: draft), error: true)
-        }
     }
 
     private func show(_ text: String, error: Bool) { message = text; isError = error }

@@ -175,7 +175,7 @@ struct JoinRegionView: View {
             }
             .navigationTitle(region ?? "Add region").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { Task { await onDone(); dismiss() } } } }
-            .onAppear { if cpURL.isEmpty { cpURL = "http://\(connection.profile?.host ?? "<server-ip>"):7401" } }
+            .onAppear { if cpURL.isEmpty { cpURL = "http://\({ let h = connection.profile?.host ?? ""; return h.isEmpty ? "<server-ip>" : h }()):7401" } }
         }
     }
 

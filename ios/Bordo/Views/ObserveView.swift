@@ -92,7 +92,7 @@ extension AgentClient {
 
 struct ObserveView: View {
     let client: AgentClient
-    enum Mode: String, CaseIterable, Identifiable { case metrics = "Metrics", logs = "Logs"; var id: String { rawValue } }
+    enum Mode: String, CaseIterable, Identifiable { case metrics = "Metrics", logs = "Logs", tokens = "Tokens"; var id: String { rawValue } }
 
     @State private var mode = Mode.metrics
     @State private var query = "up"
@@ -116,38 +116,10 @@ struct ObserveView: View {
                     Picker("Mode", selection: $mode) { ForEach(Mode.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
                         .onChange(of: mode) { _, m in query = (m == .metrics ? Self.metricExamples : Self.logExamples)[0]; result = ObserveResult(); ran = false; error = nil }
 
-                    TextField(mode == .metrics ? "PromQL" : "LogQL", text: $query, axis: .vertical)
-                        .lineLimit(1...5).focused($focused)
-                        .font(.system(.footnote, design: .monospaced))
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .padding(10).background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
-
-                    HStack {
-                        Picker("Range", selection: $range) { ForEach(TimeRange.all, id: \.self) { Text($0.label).tag($0) } }.pickerStyle(.segmented)
-                    }
-                    HStack {
-                        Picker("Region", selection: $region) {
-                            Text("All regions").tag("")
-                            ForEach(regions) { Text($0.name).tag($0.name) }
-                        }.pickerStyle(.menu)
-                        Spacer()
-                        Button { focused = false; Task { await run() } } label: { Text(running ? "Running…" : "Run").frame(minWidth: 70) }
-                            .buttonStyle(.borderedProminent).disabled(running || query.trimmed.isEmpty)
-                    }
-
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack { ForEach(examples, id: \.self) { q in Button { query = q; Task { await run() } } label: { Text(q).font(.system(.caption2, design: .monospaced)).lineLimit(1) }.buttonStyle(.bordered).controlSize(.small) } }
-                    }
-
-                    if let error { ErrorBanner(message: error) }
-                    if let u = result.unavailable {
-                        Text("Observability isn't set up on this server. Deploy the observability stack and set each region's backend URLs.\n\(u)").font(.footnote).padding(10)
-                            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
-                    }
-                    ForEach(result.errors, id: \.self) { ErrorBanner(message: $0) }
-
-                    if result.unavailable == nil && ran {
-                        if mode == .metrics { chart } else { logs }
+                    if mode == .tokens {
+                        UsageHistoryView(client: client)
+                    } else {
+                        queryTools
                     }
                 }
                 .padding(16)
@@ -155,6 +127,42 @@ struct ObserveView: View {
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Observe")
             .task { regions = (try? await client.regions()) ?? [] }
+        }
+    }
+
+    @ViewBuilder private var queryTools: some View {
+        TextField(mode == .metrics ? "PromQL" : "LogQL", text: $query, axis: .vertical)
+            .lineLimit(1...5).focused($focused)
+            .font(.system(.footnote, design: .monospaced))
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+            .padding(10).background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+
+        HStack {
+            Picker("Range", selection: $range) { ForEach(TimeRange.all, id: \.self) { Text($0.label).tag($0) } }.pickerStyle(.segmented)
+        }
+        HStack {
+            Picker("Region", selection: $region) {
+                Text("All regions").tag("")
+                ForEach(regions) { Text($0.name).tag($0.name) }
+            }.pickerStyle(.menu)
+            Spacer()
+            Button { focused = false; Task { await run() } } label: { Text(running ? "Running…" : "Run").frame(minWidth: 70) }
+                .buttonStyle(.borderedProminent).disabled(running || query.trimmed.isEmpty)
+        }
+
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack { ForEach(examples, id: \.self) { q in Button { query = q; Task { await run() } } label: { Text(q).font(.system(.caption2, design: .monospaced)).lineLimit(1) }.buttonStyle(.bordered).controlSize(.small) } }
+        }
+
+        if let error { ErrorBanner(message: error) }
+        if let u = result.unavailable {
+            Text("Observability isn't set up on this server. Deploy the observability stack and set each region's backend URLs.\n\(u)").font(.footnote).padding(10)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+        }
+        ForEach(result.errors, id: \.self) { ErrorBanner(message: $0) }
+
+        if result.unavailable == nil && ran {
+            if mode == .metrics { chart } else { logs }
         }
     }
 

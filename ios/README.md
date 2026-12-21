@@ -11,7 +11,7 @@ the web console's BFF does. Nothing new needs to be exposed on the server.
 
 - Host keys are pinned on first use (fingerprint shown for approval); a changed key is refused.
 - SSH key, passphrase, password and agent token are stored in the Keychain.
-- The agent token (`BORDO_INTERNAL_TOKEN`) can be read from `<install dir>/deploy/bordo/.env` over SSH from the server form.
+- Paste the agent token (`BORDO_AGENT_TOKEN` from the server's deploy `.env`) once in the server form. The app never runs commands on the server.
 - You can generate an ed25519 key in the app and copy its public key into `~/.ssh/authorized_keys`.
 
 ## Build
