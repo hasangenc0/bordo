@@ -52,7 +52,7 @@ The app signs in to Cloudflare with OAuth (client id `ed02269e4e5b954a3faf77a28a
 | `offline_access` | to refresh the login so setup does not stop halfway |
 | `teams-connectors.write` | to create the Cloudflare Tunnel |
 | `dns.write` | to create the DNS record for the agent hostname |
-| `zone.write` | zone-level changes for your domain when publishing hostnames (the app reads your zones to let you pick one) |
+| `zone.write` | the app only needs to list your domains so you can pick one. Cloudflare's narrower read-only permission is planned to replace this one; until then it is broader than necessary |
 | `access-app.write` | to create Access applications (the optional protection above) |
 | `access-service-token.write` | to create Access service tokens |
 | `user-api-tokens.write` | to create a narrow API token the server can use later, for example to publish apps on more hostnames; **optional**, you can decline it on the consent screen. This is the most sensitive scope, which is why it is the only one you may decline |
