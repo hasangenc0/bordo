@@ -213,3 +213,18 @@ func TestCreateServerBodyJSON(t *testing.T) {
 		t.Fatalf("empty optional fields sent: %s", b)
 	}
 }
+
+func TestManagedAcceptsServersCreatedByTheApp(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{{ManagedByValue, true}, {ManagedByAppValue, true}, {"someone-else", false}, {"", false}} {
+		l := map[string]string{LabelManagedBy: tc.value}
+		if got := (Server{Labels: l}).Managed(); got != tc.want {
+			t.Errorf("Server %q: got %v, want %v", tc.value, got, tc.want)
+		}
+		if got := (Firewall{Labels: l}).Managed(); got != tc.want {
+			t.Errorf("Firewall %q: got %v, want %v", tc.value, got, tc.want)
+		}
+	}
+}

@@ -22,6 +22,8 @@ const DefaultBaseURL = "https://api.hetzner.cloud/v1"
 const (
 	LabelManagedBy = "managed-by"
 	ManagedByValue = "bordo-provision"
+	// ManagedByAppValue marks servers the phone app created. 'bordo provision destroy' removes those too.
+	ManagedByAppValue = "bordo-app"
 )
 
 // Client talks to the API with one project token. The token is only ever sent as a bearer
@@ -117,7 +119,7 @@ type Server struct {
 func (s Server) IPv4() string { return s.PublicNet.IPv4.IP }
 
 // Managed reports whether the server carries the label this package's callers put on theirs.
-func (s Server) Managed() bool { return s.Labels[LabelManagedBy] == ManagedByValue }
+func (s Server) Managed() bool { return isManaged(s.Labels) }
 
 // Rule is one firewall rule.
 type Rule struct {
@@ -135,7 +137,13 @@ type Firewall struct {
 	Rules  []Rule            `json:"rules"`
 }
 
-func (f Firewall) Managed() bool { return f.Labels[LabelManagedBy] == ManagedByValue }
+func (f Firewall) Managed() bool { return isManaged(f.Labels) }
+
+// isManaged reports whether a resource was created by 'bordo provision' or by the phone app.
+func isManaged(labels map[string]string) bool {
+	v := labels[LabelManagedBy]
+	return v == ManagedByValue || v == ManagedByAppValue
+}
 
 // GetServerByName returns nil when no server has that name.
 func (c *Client) GetServerByName(ctx context.Context, name string) (*Server, error) {
