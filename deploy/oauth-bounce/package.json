@@ -1,0 +1,1 @@
+{"name":"bordo-oauth-bounce","private":true,"type":"module","devDependencies":{"@cloudflare/vite-plugin":"^2.2.0","cf":"latest","vite":"^8.4.4"}}
