@@ -19,6 +19,9 @@ type Spec struct {
 	AllowSSH   bool     // add an inbound TCP 22 rule; otherwise the firewall allows nothing in
 	SSHKeys    []string // names or ids of keys already in the Hetzner project
 	UserData   string
+	// ServerLabels are added to the server only (not the firewall), e.g. to remember what else was
+	// created for it. They cannot override the labels this package sets.
+	ServerLabels map[string]string
 }
 
 // FirewallName is derived from the server name so a re-run finds the same firewall.
@@ -36,6 +39,17 @@ func (s Spec) Rules() []Rule {
 
 func labels(name string) map[string]string {
 	return map[string]string{LabelManagedBy: ManagedByValue, "bordo-server": name}
+}
+
+func serverLabels(spec Spec) map[string]string {
+	l := map[string]string{}
+	for k, v := range spec.ServerLabels {
+		l[k] = v
+	}
+	for k, v := range labels(spec.Name) {
+		l[k] = v
+	}
+	return l
 }
 
 // Ensure makes the firewall and the server exist, creating only what is missing, so running it
@@ -78,7 +92,7 @@ func (c *Client) Ensure(ctx context.Context, spec Spec) (srv *Server, created bo
 		Location:         spec.Location,
 		UserData:         spec.UserData,
 		SSHKeys:          spec.SSHKeys,
-		Labels:           labels(spec.Name),
+		Labels:           serverLabels(spec),
 		Firewalls:        []FirewallRef{{Firewall: fw.ID}},
 		StartAfterCreate: true,
 	})

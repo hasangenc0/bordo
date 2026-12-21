@@ -43,6 +43,7 @@ type provisionFlags struct {
 	secretsScript                     string
 	cliVersion                        string
 	publicURL                         string
+	cloudflareHostname                string
 	timeout                           time.Duration
 	dryRun                            bool
 	yes                               bool
@@ -71,14 +72,25 @@ Running it again with the same --name finds the existing server instead of makin
 			if f.dryRun {
 				return runProvisionDryRun(cmd.OutOrStdout(), f)
 			}
+			if err := normalizeCloudflareFlags(f); err != nil {
+				return err
+			}
 			token, err := hetznerToken(os.Getenv)
 			if err != nil {
 				return err
 			}
-			return runProvisionHetzner(cmd.Context(), provisionEnv{
+			env := provisionEnv{
 				client: hetzner.New(token), out: cmd.OutOrStdout(), http: http.DefaultClient,
 				pollEvery: 5 * time.Second, getenv: os.Getenv,
-			}, f)
+			}
+			if f.cloudflareHostname != "" {
+				cfTok, err := cloudflareToken(os.Getenv)
+				if err != nil {
+					return err
+				}
+				env.tunnel, env.cfSecret = newTunnelProvider(cfTok), cfTok
+			}
+			return runProvisionHetzner(cmd.Context(), env, f)
 		},
 	}
 	addCommonFlags(cmd, f)
@@ -91,6 +103,7 @@ Running it again with the same --name finds the existing server instead of makin
 	cmd.Flags().StringVar(&f.secretsScript, "secrets-script", "", "file with a shell snippet to use instead of the default secrets step")
 	cmd.Flags().StringVar(&f.cliVersion, "cli-version", "", "pin the bordo CLI release installed on the server (default: latest)")
 	cmd.Flags().StringVar(&f.publicURL, "public-url", "", "address the phone will reach the agent at (e.g. https://agent.example.com); enables the health wait and the pairing link")
+	cmd.Flags().StringVar(&f.cloudflareHostname, "cloudflare-hostname", "", "publish the agent at this hostname (e.g. agent.example.com) through a new Cloudflare Tunnel; implies --public-url https://<hostname>. Needs CLOUDFLARE_API_TOKEN")
 	cmd.Flags().DurationVar(&f.timeout, "timeout", 20*time.Minute, "how long to wait for the server")
 	cmd.Flags().BoolVar(&f.dryRun, "dry-run", false, "print the first-boot script and exit without calling Hetzner")
 	return cmd
@@ -112,6 +125,14 @@ Everything on the server is lost. You are asked to type the name to confirm, or 
 			}
 			return runDestroyHetzner(cmd.Context(), provisionEnv{
 				client: hetzner.New(token), out: cmd.OutOrStdout(), in: os.Stdin, pollEvery: 3 * time.Second,
+				// Asked for only when the server has a tunnel to remove.
+				tunnelFor: func() (TunnelProvider, string, error) {
+					t, err := cloudflareToken(os.Getenv)
+					if err != nil {
+						return nil, "", err
+					}
+					return newTunnelProvider(t), t, nil
+				},
 			}, f)
 		},
 	}
@@ -128,6 +149,12 @@ type provisionEnv struct {
 	http      *http.Client
 	pollEvery time.Duration
 	getenv    func(string) string
+	// tunnel is the Cloudflare provider for provisioning (nil unless --cloudflare-hostname).
+	tunnel TunnelProvider
+	// cfSecret is the Cloudflare API token, kept only to scrub it from error text.
+	cfSecret string
+	// tunnelFor lazily builds the provider for destroy, and returns the API token to scrub.
+	tunnelFor func() (TunnelProvider, string, error)
 }
 
 // hetznerToken reads HCLOUD_TOKEN, else asks without echo.
@@ -148,8 +175,8 @@ func hetznerToken(getenv func(string) string) (string, error) {
 	return v, nil
 }
 
-func buildCloudInit(f *provisionFlags, getenv func(string) string, pairHash string) (string, error) {
-	p := cloudinit.Params{Hostname: f.name, CLIVersion: f.cliVersion, PairBootstrapHash: pairHash}
+func buildCloudInit(f *provisionFlags, getenv func(string) string, pairHash, tunnelToken string) (string, error) {
+	p := cloudinit.Params{Hostname: f.name, CLIVersion: f.cliVersion, PairBootstrapHash: pairHash, TunnelToken: tunnelToken}
 	if f.llmKeyFromEnv {
 		if p.DeepSeekKey = strings.TrimSpace(getenv("DEEPSEEK_API_KEY")); p.DeepSeekKey == "" {
 			return "", errors.New("--llm-key-from-env needs DEEPSEEK_API_KEY to be set")
@@ -167,10 +194,18 @@ func buildCloudInit(f *provisionFlags, getenv func(string) string, pairHash stri
 
 func runProvisionDryRun(w io.Writer, f *provisionFlags) error {
 	// A fixed placeholder hash: nothing real is generated, so a dry run leaks nothing.
-	out, err := buildCloudInit(f, os.Getenv, strings.Repeat("0", 64))
+	if err := normalizeCloudflareFlags(f); err != nil {
+		return err
+	}
+	tok := ""
+	if f.cloudflareHostname != "" {
+		tok = dryRunTunnelToken
+	}
+	out, err := buildCloudInit(f, os.Getenv, strings.Repeat("0", 64), tok)
 	if err != nil {
 		return err
 	}
+	out = redactSecrets(out, tok)
 	_, err = io.WriteString(w, out)
 	return err
 }
@@ -179,22 +214,66 @@ func runProvisionHetzner(ctx context.Context, e provisionEnv, f *provisionFlags)
 	ctx, cancel := context.WithTimeout(ctx, f.timeout)
 	defer cancel()
 
+	if err := normalizeCloudflareFlags(f); err != nil {
+		return err
+	}
 	code, hash, err := newPairingCode()
 	if err != nil {
 		return err
 	}
-	userData, err := buildCloudInit(f, e.getenv, hash)
+
+	// The tunnel comes first: its connector token has to be in the server's boot data. An existing
+	// server keeps its boot data, so a re-run does not touch the tunnel.
+	var tun TunnelResult
+	tunnelMade := false
+	if f.cloudflareHostname != "" {
+		if e.tunnel == nil {
+			return errors.New("internal error: no Cloudflare provider")
+		}
+		existing, err := e.client.GetServerByName(ctx, f.name)
+		if err != nil {
+			return err
+		}
+		if existing == nil {
+			fmt.Fprintf(e.out, "Creating Cloudflare Tunnel for %s...\n", f.cloudflareHostname)
+			tun, err = e.tunnel.EnsureTunnel(ctx, TunnelSpec{Name: "bordo-" + f.name, Hostname: f.cloudflareHostname, Service: agentTunnelService})
+			if err != nil {
+				return fmt.Errorf("creating the Cloudflare Tunnel: %w", scrubbed(err, e.cfSecret, tun.ConnectorToken))
+			}
+			if tun.Hostname == "" {
+				tun.Hostname = f.cloudflareHostname
+			}
+			tunnelMade = true
+		}
+	}
+	rollback := func(cause error) error {
+		if !tunnelMade {
+			return cause
+		}
+		if rerr := rollbackTunnel(ctx, e.tunnel, tun, e.cfSecret, tun.ConnectorToken); rerr != nil {
+			return fmt.Errorf("%w\n(the Cloudflare Tunnel %s could not be removed either, delete it in the Cloudflare dashboard: %v)", cause, tun.TunnelID, rerr)
+		}
+		fmt.Fprintln(e.out, "Removed the Cloudflare Tunnel again.")
+		return cause
+	}
+
+	userData, err := buildCloudInit(f, e.getenv, hash, tun.ConnectorToken)
 	if err != nil {
-		return err
+		return rollback(scrubbed(err, e.cfSecret, tun.ConnectorToken))
 	}
 
 	fmt.Fprintf(e.out, "Creating server %q (%s in %s)...\n", f.name, f.serverType, f.location)
 	srv, created, err := e.client.Ensure(ctx, hetzner.Spec{
 		Name: f.name, ServerType: f.serverType, Image: f.image, Location: f.location,
-		AllowSSH: f.allowSSH, SSHKeys: f.sshKeys, UserData: userData,
+		AllowSSH: f.allowSSH, SSHKeys: f.sshKeys, UserData: userData, ServerLabels: serverLabelsFor(tunnelMade, tun),
 	})
 	if err != nil {
-		return err
+		return rollback(scrubbed(err, e.cfSecret, tun.ConnectorToken))
+	}
+	if !created && tunnelMade {
+		// Lost a race with another run: the server already has its own boot data.
+		_ = rollback(nil)
+		tunnelMade = false
 	}
 	if !created {
 		fmt.Fprintf(e.out, "Server %q already exists (%s); not creating another.\n", f.name, srv.IPv4())
@@ -229,6 +308,32 @@ func runProvisionHetzner(ctx context.Context, e provisionEnv, f *provisionFlags)
 		return fmt.Errorf("the server is up but the agent did not answer at %s: %w\n(first-boot log on the server: /var/log/bordo-bootstrap.log)", f.publicURL, err)
 	}
 	fmt.Fprintln(e.out, "Healthy.")
+	if created && f.cloudflareHostname != "" {
+		fmt.Fprintf(e.out, "\nPair your phone now (the code works once):\n  %s\n  code: %s\n", PairLink(f.publicURL, code), code)
+	}
+	return nil
+}
+
+func serverLabelsFor(made bool, t TunnelResult) map[string]string {
+	if !made {
+		return nil
+	}
+	return tunnelLabels(t)
+}
+
+// normalizeCloudflareFlags validates --cloudflare-hostname and derives the public URL from it.
+func normalizeCloudflareFlags(f *provisionFlags) error {
+	if f.cloudflareHostname == "" {
+		return nil
+	}
+	if err := validateTunnelHostname(f.cloudflareHostname); err != nil {
+		return err
+	}
+	want := "https://" + f.cloudflareHostname
+	if f.publicURL != "" && strings.TrimRight(f.publicURL, "/") != want {
+		return fmt.Errorf("--public-url %q conflicts with --cloudflare-hostname (which implies %s); drop --public-url", f.publicURL, want)
+	}
+	f.publicURL = want
 	return nil
 }
 
@@ -277,10 +382,34 @@ func runDestroyHetzner(ctx context.Context, e provisionEnv, f *provisionFlags) e
 		line, _ := bufio.NewReader(e.in).ReadString('\n')
 		return strings.TrimSpace(line) == s.Name
 	}
+	// Read the tunnel labels, and get the Cloudflare credentials, before anything is deleted.
+	var (
+		tun    TunnelResult
+		hasTun bool
+		prov   TunnelProvider
+		cfTok  string
+	)
+	if srv, err := e.client.GetServerByName(ctx, f.name); err == nil && srv != nil && srv.Managed() {
+		if tun, hasTun = tunnelFromLabels(srv.Labels); hasTun {
+			if e.tunnelFor == nil {
+				return errors.New("this server has a Cloudflare Tunnel but no Cloudflare credentials are available")
+			}
+			var err error
+			if prov, cfTok, err = e.tunnelFor(); err != nil {
+				return fmt.Errorf("this server has a Cloudflare Tunnel (%s) that needs removing too: %w", tun.TunnelID, err)
+			}
+		}
+	}
 	if err := e.client.Destroy(ctx, f.name, confirm, e.pollEvery); err != nil {
 		return err
 	}
 	fmt.Fprintf(e.out, "Deleted %q.\n", f.name)
+	if hasTun {
+		if err := rollbackTunnel(ctx, prov, tun, cfTok); err != nil {
+			return fmt.Errorf("the server is deleted, but the Cloudflare Tunnel %s (%s) could not be removed: %w", tun.TunnelID, tun.Hostname, err)
+		}
+		fmt.Fprintf(e.out, "Removed the Cloudflare Tunnel and DNS record for %s.\n", tun.Hostname)
+	}
 	return nil
 }
 

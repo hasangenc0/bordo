@@ -34,12 +34,17 @@ type Params struct {
 	// SecretsStep replaces the default secrets section of the script (a shell snippet). Leave
 	// empty for the default, which uses the local secrets backend when the installed CLI has one.
 	SecretsStep string
+	// TunnelToken is a Cloudflare Tunnel connector token. When set it is written to a root-only
+	// (0600) file on the server, stored in the stack's secrets as CLOUDFLARE_TUNNEL_TOKEN, and the
+	// stack is started with the compose "cloudflare" profile. It never goes on a command line.
+	TunnelToken string
 }
 
 var (
 	hostRE    = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
 	versionRE = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+([-+.][0-9A-Za-z.-]+)?$`)
 	hashRE    = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	tunnelRE  = regexp.MustCompile(`^[A-Za-z0-9+/=_.-]{32,1000}$`)
 	keyRE     = regexp.MustCompile(`^[A-Za-z0-9._-]{8,200}$`)
 )
 
@@ -71,6 +76,9 @@ func Render(p Params) (string, error) {
 	}
 	if p.DeepSeekKey != "" && !keyRE.MatchString(p.DeepSeekKey) {
 		return "", fmt.Errorf("cloudinit: the LLM key has characters that are not allowed in boot data") // never echo it
+	}
+	if p.TunnelToken != "" && !tunnelRE.MatchString(p.TunnelToken) {
+		return "", fmt.Errorf("cloudinit: the tunnel token has characters that are not allowed in boot data") // never echo it
 	}
 	if strings.Contains(p.SecretsStep, "\r") || strings.Contains(p.SecretsStep, "\x00") {
 		return "", fmt.Errorf("cloudinit: secrets step has control characters")

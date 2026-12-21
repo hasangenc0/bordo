@@ -32,6 +32,11 @@ curl -fsSL https://raw.githubusercontent.com/hasangenc0/bordo/master/install-cli
 {{if .P.PairBootstrapHash}}
 # 4. Let the first phone pair: the agent is handed only the hash of the code.
 echo "BORDO_PAIR_BOOTSTRAP_HASH=${BORDO_PAIR_BOOTSTRAP_HASH}" >> "$HOME/.bordo/deploy/bordo.conf"
+{{end}}{{if .P.TunnelToken}}
+# 4b. Cloudflare Tunnel: move the connector token from its root-only file into the stack's secret
+# store (read from the file, never from a command line) and turn the "cloudflare" profile on.
+bordo secrets set CLOUDFLARE_TUNNEL_TOKEN --from-file /etc/bordo/cloudflared.token
+echo "COMPOSE_PROFILES=cloudflare" >> "$HOME/.bordo/deploy/bordo.conf"
 {{end}}
 # 5. Bring the stack up
 bordo platform install
@@ -40,5 +45,6 @@ bordo platform up
 # 6. Finish first-run setup non-interactively
 bordo setup --skip-github --deepseek-key "${DEEPSEEK_API_KEY}"
 {{end}}
-touch /var/lib/bordo/provisioned
+{{if .P.TunnelToken}}rm -f /etc/bordo/cloudflared.token
+{{end}}touch /var/lib/bordo/provisioned
 echo "bordo bootstrap: finished $(date -u +%Y-%m-%dT%H:%M:%SZ)"
