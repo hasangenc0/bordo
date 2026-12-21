@@ -3,7 +3,7 @@ import Foundation
 /// Everything the setup and removal logic touches, injectable for tests.
 struct SetupEnvironment {
     struct Timing {
-        var healthTimeout: TimeInterval = 12 * 60
+        var healthTimeout: TimeInterval = 25 * 60
         var healthPollInterval: TimeInterval = 5
         var firewallDeleteAttempts = 24
         var firewallDeleteInterval: TimeInterval = 5

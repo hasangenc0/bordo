@@ -385,7 +385,8 @@ final class ServerSetupCoordinator: ObservableObject, ServerSetupModel {
         switch elapsed {
         case ..<40: return "Starting the server"
         case ..<150: return "Installing Docker"
-        default: return "Starting Bordo"
+        case ..<600: return "Starting Bordo"
+        default: return "Still starting. The first start can take a while"
         }
     }
 
