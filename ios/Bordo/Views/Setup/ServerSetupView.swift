@@ -20,7 +20,16 @@ struct ServerSetupView<M: ServerSetupModel>: View {
                             .accessibilityLabel(label)
                             .accessibilityAddTraits(.isHeader)
                     }
+                    if let notice = model.notice {
+                        Label(notice, systemImage: "info.circle")
+                            .font(.subheadline).foregroundStyle(.secondary).card()
+                    }
                     content
+                    if let error = model.inputError {
+                        Label(error, systemImage: "exclamationmark.circle")
+                            .font(.subheadline).foregroundStyle(.red)
+                            .accessibilityLabel("Error: \(error)")
+                    }
                 }
                 .padding(20)
                 .frame(maxWidth: 560, alignment: .leading)

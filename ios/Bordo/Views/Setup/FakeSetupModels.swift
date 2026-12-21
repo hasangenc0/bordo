@@ -6,6 +6,8 @@ import Foundation
 final class FakeServerSetupModel: ServerSetupModel {
     @Published var step: SetupStep
     @Published var hostnamePreview: String?
+    @Published var notice: String?
+    @Published var inputError: String?
     private(set) var calls: [String] = []
     private(set) var cancelled = false
 
