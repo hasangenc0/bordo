@@ -395,6 +395,39 @@ func TestNarrowTokenMintAndRevoke(t *testing.T) {
 	}
 }
 
+func TestMintAgentToken(t *testing.T) {
+	f, c := newFake(t)
+	val, id, err := c.MintAgentToken(context.Background(), "acct-1", "z-example", "bordo-agent")
+	if err != nil || val == "" || id == "" {
+		t.Fatalf("mint: %v", err)
+	}
+	b, _ := json.Marshal(f.tokens[id])
+	s := string(b)
+	for _, want := range []string{
+		"com.cloudflare.api.account.zone.z-example", permDNSWrite, permZoneRead,
+		"com.cloudflare.api.account.acct-1", permTunnelWrite, permAccountSettingsRead,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("token missing %s: %s", want, s)
+		}
+	}
+	if n := strings.Count(s, `"effect"`); n != 2 {
+		t.Errorf("want 2 policies, got %d: %s", n, s)
+	}
+	if _, _, err := c.MintAgentToken(context.Background(), "", "z", "n"); err == nil {
+		t.Error("empty account id accepted")
+	}
+}
+
+func TestMintAgentTokenForbiddenMapsToSensitiveScope(t *testing.T) {
+	f, c := newFake(t)
+	f.denyTokens = true
+	_, _, err := c.MintAgentToken(context.Background(), "acct-1", "z-example", "x")
+	if !errors.Is(err, ErrSensitiveScopeMissing) || !IsPermission(err) {
+		t.Fatalf("got %v", err)
+	}
+}
+
 func TestMintForbiddenMapsToSensitiveScope(t *testing.T) {
 	f, c := newFake(t)
 	f.denyTokens = true
