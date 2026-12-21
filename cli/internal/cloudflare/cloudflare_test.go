@@ -26,10 +26,11 @@ type fakeCF struct {
 	tokens  map[string]map[string]any
 	seq     int
 
-	failIngress bool
-	denyTokens  bool
-	denyAll     bool
-	calls       []string
+	failIngress        bool
+	connectionsCleared int
+	denyTokens         bool
+	denyAll            bool
+	calls              []string
 }
 
 type fakeTunnel struct {
@@ -115,6 +116,16 @@ func (f *fakeCF) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		f.reply(w, 404, nil, APIMessage{81044, "Record does not exist"})
+	case len(parts) == 4 && parts[0] == "zones" && parts[2] == "dns_records" && r.Method == "DELETE":
+		recs := f.dns[parts[1]]
+		for i := range recs {
+			if recs[i].ID == parts[3] {
+				f.dns[parts[1]] = append(recs[:i:i], recs[i+1:]...)
+				f.reply(w, 200, map[string]any{"id": parts[3]})
+				return
+			}
+		}
+		f.reply(w, 404, nil, APIMessage{81044, "Record does not exist"})
 	case len(parts) >= 3 && parts[0] == "accounts" && parts[2] == "cfd_tunnel":
 		f.tunnelRoute(w, r, parts, body)
 	case p == "/user/tokens" && r.Method == "POST":
@@ -155,6 +166,9 @@ func (f *fakeCF) tunnelRoute(w http.ResponseWriter, r *http.Request, parts []str
 		t := &fakeTunnel{ID: fmt.Sprintf("tun-%d", f.seq), Name: str(body["name"]), Account: acct}
 		f.tunnels[t.ID] = t
 		f.reply(w, 200, map[string]any{"id": t.ID, "name": t.Name})
+	case len(parts) == 5 && parts[4] == "connections" && r.Method == "DELETE":
+		f.connectionsCleared++
+		f.reply(w, 200, nil)
 	case len(parts) == 4 && r.Method == "DELETE":
 		t := f.tunnels[parts[3]]
 		if t == nil || t.Deleted {
@@ -413,5 +427,49 @@ func TestDeleteTunnel(t *testing.T) {
 	}
 	if err := c.DeleteTunnel(context.Background(), res); err != nil {
 		t.Fatalf("already gone should be ok: %v", err)
+	}
+}
+
+func TestDeleteTunnelRemovesItsOwnDNSRecord(t *testing.T) {
+	f, c := newFake(t)
+	res, err := c.EnsureTunnel(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.dns["z-example"]) != 1 {
+		t.Fatalf("setup: %d records", len(f.dns["z-example"]))
+	}
+	if err := c.DeleteTunnel(context.Background(), res); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.dns["z-example"]); n != 0 || f.liveTunnels() != 0 {
+		t.Fatalf("left behind: %d dns records, %d tunnels", n, f.liveTunnels())
+	}
+	if f.connectionsCleared == 0 {
+		t.Fatal("lingering connections were not cleared before deleting")
+	}
+	// Repeating is harmless.
+	if err := c.DeleteTunnel(context.Background(), res); err != nil {
+		t.Fatalf("second delete: %v", err)
+	}
+}
+
+func TestDeleteTunnelLeavesOtherDNSRecordsAlone(t *testing.T) {
+	for name, rec := range map[string]dnsRecord{
+		"repointed": {ID: "r1", Type: "CNAME", Name: spec.Hostname, Content: "other-tunnel.cfargotunnel.com", Comment: managedComment},
+		"foreign":   {ID: "r2", Type: "CNAME", Name: spec.Hostname, Content: "tun-1.cfargotunnel.com", Comment: "someone else's"},
+		"wrongtype": {ID: "r3", Type: "A", Name: spec.Hostname, Content: "203.0.113.7", Comment: managedComment},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, c := newFake(t)
+			f.dns["z-example"] = []dnsRecord{rec}
+			res := TunnelResult{AccountID: "acct-1", TunnelID: "tun-1", Hostname: spec.Hostname, ZoneID: "z-example"}
+			if err := c.DeleteTunnel(context.Background(), res); err != nil {
+				t.Fatal(err)
+			}
+			if len(f.dns["z-example"]) != 1 {
+				t.Fatalf("record was deleted: %+v", f.dns["z-example"])
+			}
+		})
 	}
 }
