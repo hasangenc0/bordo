@@ -1,6 +1,7 @@
 package pairing
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -261,5 +262,38 @@ func TestNameCleaned(t *testing.T) {
 	}
 	if got := cleanName(strings.Repeat("x", 200)); len(got) != maxNameLen {
 		t.Fatalf("len %d", len(got))
+	}
+}
+
+func TestSeededSixteenCharCode(t *testing.T) {
+	const code = "ABCDEFGHJKMNPQRS" // 16 characters of the code alphabet
+	m, _, _ := newMgr(t)
+	if err := m.SeedHash(HashCode(code), 24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	// A wrong guess of the right shape fails and does not burn the seeded code.
+	if _, _, err := m.Complete("1.1.1.1", "ABCDEFGHJKMNPQRT", "p"); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("wrong code: %v", err)
+	}
+	// Dashes and case are ignored, as for any code.
+	if _, tok, err := m.Complete("1.1.1.1", "abcd-efgh-jkmn-pqrs", "phone"); err != nil || tok == "" {
+		t.Fatalf("seeded 16-char code: %v", err)
+	}
+	// Single use: burned after the successful pairing.
+	if _, _, err := m.Complete("1.1.1.1", code, "p"); !errors.Is(err, ErrInvalidCode) {
+		t.Fatal("seeded code reusable after pairing")
+	}
+}
+
+func TestSixteenCharCodeNeedsSeed(t *testing.T) {
+	// A code from Start is codeLen long, and a 16-character string never matches it, even if its
+	// hash were somehow registered unseeded.
+	m, _, _ := newMgr(t)
+	const long = "ABCDEFGHJKMNPQRS"
+	m.mu.Lock()
+	m.codes = append(m.codes, pending{hash: sha256.Sum256([]byte(long)), expires: m.now().Add(time.Hour)})
+	m.mu.Unlock()
+	if _, _, err := m.Complete("1.1.1.1", long, "p"); !errors.Is(err, ErrInvalidCode) {
+		t.Fatalf("unseeded long code accepted: %v", err)
 	}
 }

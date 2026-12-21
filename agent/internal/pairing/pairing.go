@@ -30,6 +30,10 @@ const (
 	// codeLen characters from codeAlphabet is 40 bits: out of reach for a guesser held to the
 	// limits below, and short enough to read off a screen.
 	codeLen = 8
+	// seededCodeLen is the length of a code a provisioning tool (the phone app) generated itself: 16
+	// characters is 80 bits. Only the hash of such a code is ever on the server, readable from boot
+	// data for up to 24 hours, so it has to resist offline guessing, which 40 bits does not.
+	seededCodeLen = 16
 	// No 0/O/1/I/L: the code is read aloud and retyped.
 	codeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
@@ -73,6 +77,7 @@ type record struct {
 type pending struct {
 	hash    [32]byte
 	expires time.Time
+	seeded  bool // came from SeedHash: may be seededCodeLen long as well as codeLen
 }
 
 type ipState struct {
@@ -149,7 +154,7 @@ func (m *Manager) SeedHash(hexHash string, ttl time.Duration) error {
 	copy(h[:], raw)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.codes = append(m.codes, pending{hash: h, expires: m.now().Add(ttl)})
+	m.codes = append(m.codes, pending{hash: h, expires: m.now().Add(ttl), seeded: true})
 	return nil
 }
 
@@ -180,7 +185,7 @@ func (m *Manager) Complete(ip, code, deviceName string) (Device, string, error) 
 			idx = i
 		}
 	}
-	if idx < 0 || len(code) != codeLen {
+	if idx < 0 || !lengthOK(len(code), m.codes[idx].seeded) {
 		m.fail(ip, now)
 		return Device{}, "", ErrInvalidCode
 	}
@@ -361,6 +366,12 @@ func (m *Manager) saveLocked() error {
 func tokenHash(token string) string {
 	h := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(h[:])
+}
+
+// lengthOK reports whether a code of n characters may match: codeLen always, seededCodeLen too for
+// a code that was seeded by hash.
+func lengthOK(n int, seeded bool) bool {
+	return n == codeLen || (seeded && n == seededCodeLen)
 }
 
 func normalize(code string) string {
