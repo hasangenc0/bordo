@@ -28,7 +28,7 @@ COPY build/ build/
 COPY cli/ cli/
 RUN cd cli && CGO_ENABLED=0 GOWORK=off go build -ldflags="-s -w" -o /bordo-secrets-env ./bordo-secrets-env
 
-FROM alpine:3.20
+FROM alpine:3.25
 RUN apk add --no-cache ca-certificates libstdc++ tini
 COPY --from=cloudflared /cloudflared /usr/local/bin/cloudflared
 COPY --from=varlock /usr/local/bin/varlock /usr/local/bin/varlock
