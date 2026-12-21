@@ -4,19 +4,19 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/hasangenc0/bordo/cli/internal/boot"
 	"github.com/hasangenc0/bordo/cli/internal/hetzner"
 )
 
@@ -137,17 +137,19 @@ func TestProvisionCreatesServerAndPrintsPairing(t *testing.T) {
 	}
 
 	// The printed code's hash is what the server was given; the code itself is not in boot data.
-	re := regexp.MustCompile(`(?m)^  ([A-Z2-9]{8})$`)
+	re := regexp.MustCompile(`(?m)^  ([A-Z2-9]{4}(?:-[A-Z2-9]{4}){3})$`)
 	mt := re.FindStringSubmatch(out.String())
 	if mt == nil {
 		t.Fatalf("no pairing code in output:\n%s", out.String())
 	}
-	sum := sha256.Sum256([]byte(mt[1]))
+	code := strings.ReplaceAll(mt[1], "-", "")
+	sum := sha256.Sum256([]byte(code))
 	userData := m.creates[0]["user_data"].(string)
-	if !strings.Contains(userData, hex.EncodeToString(sum[:])) {
+	bj := bootJSONOf(t, userData)
+	if !strings.Contains(bj, hex.EncodeToString(sum[:])) {
 		t.Fatal("server was not given the hash of the printed code")
 	}
-	if strings.Contains(userData, mt[1]) {
+	if strings.Contains(userData, code) || strings.Contains(bj, code) {
 		t.Fatal("the pairing code itself is in the server's boot data")
 	}
 	if strings.Contains(out.String(), testToken) {
@@ -172,7 +174,7 @@ func TestProvisionIsIdempotentByName(t *testing.T) {
 	if len(m.creates) != 1 {
 		t.Fatalf("second run created another server (%d)", len(m.creates))
 	}
-	if !strings.Contains(out.String(), "already exists") || regexp.MustCompile(`(?m)^  [A-Z2-9]{8}$`).MatchString(out.String()) {
+	if !strings.Contains(out.String(), "already exists") || regexp.MustCompile(`(?m)^  [A-Z2-9]{4}(-[A-Z2-9]{4}){3}$`).MatchString(out.String()) {
 		t.Fatalf("second run output:\n%s", out.String())
 	}
 }
@@ -242,18 +244,57 @@ func TestProvisionLLMKeyFlagNeedsEnv(t *testing.T) {
 	}
 }
 
-func TestProvisionSecretsScriptOverride(t *testing.T) {
+func TestProvisionAnthropicKeyFromEnv(t *testing.T) {
 	m, c := newMini(t)
-	p := filepath.Join(t.TempDir(), "s.sh")
-	os.WriteFile(p, []byte("echo custom-secrets-step\n"), 0o600)
 	f := baseFlags()
-	f.secretsScript = p
-	if err := runProvisionHetzner(context.Background(), provisionEnv{client: c, out: &bytes.Buffer{}, pollEvery: time.Millisecond, getenv: func(string) string { return "" }}, f); err != nil {
+	f.llmKeyFromEnv, f.llmProvider, f.cliVersion = true, "anthropic", "v0.4.1"
+	getenv := func(k string) string {
+		if k == "ANTHROPIC_API_KEY" {
+			return "sk-ant-SECRET-0123456789"
+		}
+		return ""
+	}
+	if err := runProvisionHetzner(context.Background(), provisionEnv{client: c, out: &bytes.Buffer{}, pollEvery: time.Millisecond, getenv: getenv}, f); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(m.creates[0]["user_data"].(string), "custom-secrets-step") {
-		t.Fatal("override not used")
+	bj := bootJSONOf(t, m.creates[0]["user_data"].(string))
+	for _, want := range []string{`"llm_provider":"anthropic"`, `"llm_key":"sk-ant-SECRET-0123456789"`, `"cli_version":"v0.4.1"`} {
+		if !strings.Contains(bj, want) {
+			t.Errorf("boot.json lacks %s: %s", want, bj)
+		}
 	}
+	f.llmProvider = "gpt"
+	if err := runProvisionHetzner(context.Background(), provisionEnv{client: c, out: &bytes.Buffer{}, getenv: getenv}, f); err == nil || !strings.Contains(err.Error(), "--llm-provider") {
+		t.Fatalf("bad provider: %v", err)
+	}
+}
+
+func TestProvisionUserDataIsTheContract(t *testing.T) {
+	m, c := newMini(t)
+	if err := runProvisionHetzner(context.Background(), provisionEnv{client: c, out: &bytes.Buffer{}, pollEvery: time.Millisecond, getenv: func(string) string { return "" }}, baseFlags()); err != nil {
+		t.Fatal(err)
+	}
+	ud := m.creates[0]["user_data"].(string)
+	if !strings.HasPrefix(ud, "#cloud-config\nwrite_files:\n  - path: /etc/bordo/boot.json\n") || !strings.HasSuffix(ud, "runcmd:\n  - [ /usr/local/sbin/bordo-first-boot ]\n") || len(ud) >= boot.MaxUserData {
+		t.Fatalf("user data does not follow the contract:\n%s", ud)
+	}
+	if strings.Contains(bootJSONOf(t, ud), "hostname") {
+		t.Error("a hostname was invented")
+	}
+}
+
+// bootJSONOf decodes the boot.json out of user data.
+func bootJSONOf(t *testing.T, ud string) string {
+	t.Helper()
+	m := regexp.MustCompile(`(?s)path: /etc/bordo/boot\.json\n.*?content: ([A-Za-z0-9+/=]+)\n`).FindStringSubmatch(ud)
+	if m == nil {
+		t.Fatalf("no boot.json in user data:\n%s", ud)
+	}
+	b, err := base64.StdEncoding.DecodeString(m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 func TestDryRunTouchesNothing(t *testing.T) {
@@ -261,7 +302,7 @@ func TestDryRunTouchesNothing(t *testing.T) {
 	if err := runProvisionDryRun(&out, baseFlags()); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(out.String(), "#cloud-config") {
+	if !strings.Contains(out.String(), "/etc/bordo/boot.json") || !strings.Contains(out.String(), "get.docker.com") {
 		t.Fatalf("output: %s", out.String())
 	}
 }
@@ -333,7 +374,7 @@ func TestHetznerTokenHiddenPrompt(t *testing.T) {
 
 func TestNewPairingCode(t *testing.T) {
 	code, hash, err := newPairingCode()
-	if err != nil || len(code) != 8 {
+	if err != nil || len(code) != 16 || strings.Trim(code, "ABCDEFGHJKMNPQRSTUVWXYZ23456789") != "" {
 		t.Fatalf("%q %v", code, err)
 	}
 	sum := sha256.Sum256([]byte(code))
