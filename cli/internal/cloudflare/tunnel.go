@@ -190,15 +190,41 @@ func (c *Client) upsertCNAME(ctx context.Context, zone, host, tunnel string) err
 	return nil
 }
 
-// DeleteTunnel removes the tunnel. A tunnel that is already gone is not an error. DNS records are left
-// alone (they may be shared or already repointed).
+// DeleteTunnel removes the tunnel and the DNS record this package created for it. A tunnel that is
+// already gone is not an error. The record is deleted only when it is ours (the managed comment) and
+// still points at this tunnel, so a record that was repointed or belongs to someone else is never
+// touched. Connections that linger after the connector's host went away are cleared first, because
+// Cloudflare refuses to delete a tunnel it believes is still connected.
 func (c *Client) DeleteTunnel(ctx context.Context, res TunnelResult) error {
 	if res.AccountID == "" || res.TunnelID == "" {
 		return errors.New("cloudflare: tunnel result has no account or tunnel id")
 	}
-	_, err := c.do(ctx, http.MethodDelete, "/accounts/"+res.AccountID+"/cfd_tunnel/"+res.TunnelID, nil, nil)
-	if err != nil && !IsNotFound(err) {
+	base := "/accounts/" + res.AccountID + "/cfd_tunnel/" + res.TunnelID
+	// Best effort: nothing to clean up is the common case.
+	_, _ = c.do(ctx, http.MethodDelete, base+"/connections", nil, nil)
+	if _, err := c.do(ctx, http.MethodDelete, base, nil, nil); err != nil && !IsNotFound(err) {
 		return err
+	}
+	return c.deleteOwnCNAME(ctx, res)
+}
+
+// deleteOwnCNAME removes the CNAME that points the hostname at this tunnel, if (and only if) it is ours.
+func (c *Client) deleteOwnCNAME(ctx context.Context, res TunnelResult) error {
+	if res.ZoneID == "" || res.Hostname == "" {
+		return nil
+	}
+	recs, err := c.dnsRecords(ctx, res.ZoneID, res.Hostname)
+	if err != nil {
+		return fmt.Errorf("looking up DNS record to remove: %w", err)
+	}
+	target := res.TunnelID + ".cfargotunnel.com"
+	for _, r := range recs {
+		if r.Type != "CNAME" || r.Content != target || !ours(r) {
+			continue
+		}
+		if _, err := c.do(ctx, http.MethodDelete, "/zones/"+res.ZoneID+"/dns_records/"+r.ID, nil, nil); err != nil && !IsNotFound(err) {
+			return fmt.Errorf("removing DNS record: %w", err)
+		}
 	}
 	return nil
 }
