@@ -6,6 +6,7 @@ struct ServersView: View {
     @EnvironmentObject var connection: ConnectionManager
     @State private var editing: ServerProfile?
     @State private var creating = false
+    @State private var settingUp = false
     @AppStorage("bordo.lastProfile") private var lastProfile = ""
     @State private var triedAutoConnect = false
 
@@ -53,11 +54,20 @@ struct ServersView: View {
                 ToolbarItem(placement: .primaryAction) { Button { creating = true } label: { Image(systemName: "plus") } }
             }
             .sheet(isPresented: $creating) { ServerEditView(profile: ServerProfile()) }
+            // Guided setup of a brand-new server (Hetzner + Cloudflare), no terminal needed.
+            .safeAreaInset(edge: .bottom) {
+                Button { settingUp = true } label: { Label("Set up a new server", systemImage: "wand.and.stars").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 28) }
+                    .buttonStyle(.borderedProminent).controlSize(.large).padding(.horizontal, 16).padding(.vertical, 8)
+                    .accessibilityHint("Creates a private server for you in about 5 minutes")
+            }
+            .fullScreenCover(isPresented: $settingUp) { SetupFlowHost { settingUp = false } }
             .sheet(item: $editing) { ServerEditView(profile: $0) }
             .task {
                 // Reopen straight into the last server, like the web console staying signed in.
                 guard !triedAutoConnect else { return }
                 triedAutoConnect = true
+                // First launch: no servers yet, so offer guided setup instead of an empty list.
+                if profiles.profiles.isEmpty { settingUp = true; return }
                 if let p = profiles.profiles.first(where: { $0.id.uuidString == lastProfile }), connection.state == .disconnected { start(p) }
             }
         }

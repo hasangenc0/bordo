@@ -34,6 +34,8 @@ struct MainTabView: View {
 struct SettingsView: View {
     let client: AgentClient
     @EnvironmentObject var connection: ConnectionManager
+    @EnvironmentObject var profiles: ProfileStore
+    @State private var removing: ServerProfile?
 
     var body: some View {
         NavigationStack {
@@ -65,8 +67,22 @@ struct SettingsView: View {
                 Section {
                     Button("Disconnect", role: .destructive) { Task { await connection.disconnect() } }
                 }
+                // Only for servers the guided setup created, since it knows what to clean up.
+                if let p = connection.profile, p.createdBySetup {
+                    Section {
+                        Button("Remove this server", role: .destructive) { removing = p }
+                    } footer: {
+                        Text("Deletes the server, its data and its web address.")
+                    }
+                }
             }
             .navigationTitle("Server")
+            .fullScreenCover(item: $removing) { p in
+                RemovalFlowHost(profile: p) { removed in
+                    removing = nil
+                    if removed { Task { await connection.disconnect(); profiles.delete(p) } }
+                }
+            }
         }
     }
 }
