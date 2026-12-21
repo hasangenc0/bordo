@@ -14,6 +14,10 @@ the web console's BFF does. Nothing new needs to be exposed on the server.
 - The agent token (`BORDO_INTERNAL_TOKEN`) can be read from `<install dir>/deploy/bordo/.env` over SSH from the server form.
 - You can generate an ed25519 key in the app and copy its public key into `~/.ssh/authorized_keys`.
 
+## Set up a server from the app
+
+The app can create a server for you (Cloudflare sign-in, Hetzner token, LLM key) and pair itself with it. This flow is new and not yet tested on a device; the terminal path (`bordo provision hetzner`) is the reference. See [getting-started](../docs/guides/getting-started.md) and the [security model](../docs/guides/security.md). The Cloudflare login returns through the page in [`deploy/oauth-bounce`](../deploy/oauth-bounce/README.md).
+
 ## Build
 
 ```

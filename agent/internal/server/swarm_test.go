@@ -185,7 +185,27 @@ func newSwarmServer(t *testing.T) *swarmServer {
 		upgrader: websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }},
 	}
 	ss.registerSwarmTools()
-	t.Cleanup(func() { ss.runs.stopAll() })
+	t.Cleanup(func() {
+		// Stop every run, then wait for them to finish writing: t.TempDir is removed right after the
+		// cleanups, and a child still saving its last message into the chat database would make that
+		// removal fail with "directory not empty".
+		ss.runs.mu.Lock()
+		live := make([]*run, 0, len(ss.runs.m))
+		for _, r := range ss.runs.m {
+			live = append(live, r)
+		}
+		ss.runs.mu.Unlock()
+		ss.runs.stopAll()
+		deadline := time.After(5 * time.Second)
+		for _, r := range live {
+			select {
+			case <-r.done:
+			case <-deadline:
+				return
+			}
+		}
+		time.Sleep(50 * time.Millisecond) // the settle goroutines record each child's end right after done
+	})
 	return ss
 }
 
