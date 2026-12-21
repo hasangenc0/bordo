@@ -15,6 +15,9 @@ paths = [
   '''cli/internal/boot/boot_test\.go''',
   '''cli/cmd/boot_test\.go''',
   '''deploy/boot/testdata/.*''',
+  # The earlier cloud-init renderer (removed) had the same kind of placeholder fixtures; history is scanned.
+  '''cli/internal/cloudinit/cloudinit_test\.go''',
+  '''cli/internal/cloudinit/testdata/.*''',
   # The Cloudflare client tests use a made-up bearer token against a fake API.
   '''cli/internal/cloudflare/cloudflare_test\.go''',
 ]
