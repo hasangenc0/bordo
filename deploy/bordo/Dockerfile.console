@@ -7,7 +7,7 @@ RUN varlock install-plugin @varlock/infisical-plugin@2.1.3 && chmod -R a+rX /var
 
 # The local secrets store is read by this small static binary (see docs/guides/secrets.md). It only needs
 # the cli and build modules, so this stage stays fast and cacheable.
-FROM golang:1.26-alpine AS secretsenv
+FROM golang:1.27-alpine AS secretsenv
 WORKDIR /src
 COPY build/ build/
 COPY cli/ cli/
