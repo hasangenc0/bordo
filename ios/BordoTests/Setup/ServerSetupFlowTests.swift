@@ -128,6 +128,7 @@ final class ServerSetupFlowTests: XCTestCase {
         XCTAssertEqual(ServerSetupCoordinator.bootLabel(elapsed: 5), "Starting the server")
         XCTAssertEqual(ServerSetupCoordinator.bootLabel(elapsed: 90), "Installing Docker")
         XCTAssertEqual(ServerSetupCoordinator.bootLabel(elapsed: 400), "Starting Bordo")
+        XCTAssertEqual(ServerSetupCoordinator.bootLabel(elapsed: 700), "Still starting. The first start can take a while")
     }
 
     // MARK: Inputs
@@ -245,7 +246,7 @@ final class ServerSetupFlowTests: XCTestCase {
         guard case .failed(let f) = c.step else { return XCTFail("\(c.step)") }
         XCTAssertEqual(f.title, "The server did not come up")
         XCTAssertTrue(f.canRetry)
-        XCTAssertGreaterThanOrEqual(h.cloud.now.timeIntervalSince(h.states.all()[0].serverCreatedAt!), 12 * 60)
+        XCTAssertGreaterThanOrEqual(h.cloud.now.timeIntervalSince(h.states.all()[0].serverCreatedAt!), 25 * 60)
 
         h.cloud.neverHealthy = false
         await c.retry()
