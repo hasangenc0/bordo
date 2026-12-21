@@ -60,15 +60,15 @@ struct CloudflareAPI: Sendable {
 
     // MARK: Envelope plumbing
 
-    private struct Envelope<T: Decodable>: Decodable {
+    struct Envelope<T: Decodable>: Decodable {
         struct E: Decodable { var code: Int?; var message: String? }
         var success: Bool
         var errors: [E]?
         var result: T?
     }
-    private struct Empty: Decodable {}
+    struct Empty: Decodable {}
 
-    private func call<T: Decodable>(_ method: String, _ path: String, query: [String: String] = [:],
+    func call<T: Decodable>(_ method: String, _ path: String, query: [String: String] = [:],
                                     body: [String: Any]? = nil, as: T.Type = T.self) async throws -> T {
         var c = URLComponents(string: Self.baseURL + path)!
         if !query.isEmpty { c.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) } }
