@@ -4,7 +4,7 @@ import Foundation
 struct SetupEnvironment {
     struct Timing {
         var healthTimeout: TimeInterval = 25 * 60
-        var healthPollInterval: TimeInterval = 5
+        var healthPollInterval: TimeInterval = 3
         var firewallDeleteAttempts = 24
         var firewallDeleteInterval: TimeInterval = 5
     }

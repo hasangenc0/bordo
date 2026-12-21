@@ -9,6 +9,9 @@ struct HTTPRequest: Sendable, Equatable {
     var method: String = "GET"
     var headers: [String: String] = [:]
     var body: Data?
+    /// Use a brand-new, cache-less connection. For polling something that is expected to change from
+    /// "not there" to "there", so an earlier error is never replayed from a cache or a pooled connection.
+    var fresh = false
 }
 
 struct HTTPResponse: Sendable, Equatable {
@@ -29,6 +32,18 @@ struct URLSessionTransport: HTTPTransport {
         r.httpMethod = request.method
         r.httpBody = request.body
         for (k, v) in request.headers { r.setValue(v, forHTTPHeaderField: k) }
+        var session = session
+        if request.fresh {
+            let cfg = URLSessionConfiguration.ephemeral
+            cfg.urlCache = nil
+            cfg.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+            cfg.timeoutIntervalForRequest = 10
+            cfg.waitsForConnectivity = false
+            session = URLSession(configuration: cfg)
+            r.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+            r.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        }
+        defer { if request.fresh { session.invalidateAndCancel() } }
         let (data, resp) = try await session.data(for: r)
         return HTTPResponse(status: (resp as? HTTPURLResponse)?.statusCode ?? 0, body: data)
     }

@@ -69,7 +69,7 @@ struct HealthProbe: Sendable {
     var transport: HTTPTransport
 
     func isUp(baseURL: URL) async -> Bool {
-        let req = HTTPRequest(url: baseURL.appendingPathComponent("healthz"), method: "GET", headers: ["Accept": "application/json"])
+        let req = HTTPRequest(url: baseURL.appendingPathComponent("healthz"), method: "GET", headers: ["Accept": "application/json"], fresh: true)
         guard let r = try? await transport.send(req) else { return false }
         return r.status == 200
     }
