@@ -16,6 +16,9 @@ import (
 	"github.com/hasangenc0/bordo/agent/internal/tools"
 )
 
+// wsPingEvery is how often an idle chat socket is pinged to keep proxies from closing it.
+var wsPingEvery = 30 * time.Second
+
 // handleChat serves one WebSocket client. The connection only carries frames: the work a message
 // starts runs as a background run (see runs.go) that outlives the connection, so closing the UI
 // or the mobile app does not interrupt it.
@@ -49,6 +52,26 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		b, _ := json.Marshal(f)
 		return write(b)
 	}
+	// A proxy in front of the agent (Cloudflare closes a socket that is idle for about 100 seconds)
+	// must see traffic while a long turn is quiet. Pings are control frames: WriteControl may run
+	// alongside the writer above, and the client's pong is handled by the read loop below.
+	stopPing := make(chan struct{})
+	defer close(stopPing)
+	go func() {
+		t := time.NewTicker(wsPingEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-stopPing:
+				return
+			case <-t.C:
+				if conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)) != nil {
+					return
+				}
+			}
+		}
+	}()
+
 	sub := &subscriber{send: write}
 	defer s.runs.detachEverywhere(sub)
 	if chatID == "" {
