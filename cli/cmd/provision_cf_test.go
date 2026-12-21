@@ -81,8 +81,12 @@ func TestTunnelCreatedBeforeServerAndWiredIn(t *testing.T) {
 		t.Fatalf("spec = %+v", tp.ensured[0])
 	}
 	ud := m.creates[0]["user_data"].(string)
-	if !strings.Contains(ud, "/etc/bordo/cloudflared.token") || !strings.Contains(ud, "COMPOSE_PROFILES=cloudflare") {
-		t.Fatal("tunnel not wired into cloud-init")
+	bj := bootJSONOf(t, ud)
+	if !strings.Contains(bj, `"hostname":"agent.example.com"`) || !strings.Contains(bj, `"tunnel_token":"`+fakeConnector+`"`) {
+		t.Fatalf("tunnel not wired into boot.json: %s", bj)
+	}
+	if strings.Contains(ud, fakeConnector) {
+		t.Fatal("connector token in the clear in user data (it must only be inside the base64 boot.json)")
 	}
 	labels := m.creates[0]["labels"].(map[string]any)
 	if labels[labelCFTunnel] != "tun-uuid-1" || labels[labelCFHost] != "agent.example.com" || labels[labelCFZone] != "zone9" {
@@ -226,7 +230,7 @@ func TestDryRunRedactsTunnelToken(t *testing.T) {
 	if err := runProvisionDryRun(&out, cfFlags()); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out.String(), dryRunTunnelToken) || !strings.Contains(out.String(), "<redacted>") {
+	if strings.Contains(out.String(), dryRunTunnelToken) || !strings.Contains(out.String(), `"tunnel_token":"<redacted>"`) || !strings.Contains(out.String(), "agent.example.com") {
 		t.Fatalf("dry run not redacted:\n%s", out.String())
 	}
 }

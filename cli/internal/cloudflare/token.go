@@ -27,17 +27,43 @@ func (c *Client) MintNarrowToken(ctx context.Context, zoneID, name string) (valu
 	if zoneID == "" || name == "" {
 		return "", "", errors.New("cloudflare: zone id and token name are required")
 	}
-	body := map[string]any{
-		"name": name,
-		"policies": []map[string]any{{
-			"effect":    "allow",
-			"resources": map[string]string{"com.cloudflare.api.account.zone." + zoneID: "*"},
-			"permission_groups": []map[string]string{
-				{"id": permDNSWrite},
-				{"id": permZoneRead},
-			},
-		}},
+	return c.createToken(ctx, name, []map[string]any{zonePolicy(zoneID)})
+}
+
+// MintAgentToken creates the user-owned API token the agent keeps on the server to publish apps on
+// domains: on one zone, DNS Write and Zone Read; on the account, Cloudflare Tunnel Write and Account
+// Settings Read. Like MintNarrowToken it is a user token (an OAuth token cannot create account-owned
+// ones) and the value is shown once by Cloudflare.
+func (c *Client) MintAgentToken(ctx context.Context, accountID, zoneID, name string) (value, id string, err error) {
+	if accountID == "" || zoneID == "" || name == "" {
+		return "", "", errors.New("cloudflare: account id, zone id and token name are required")
 	}
+	return c.createToken(ctx, name, []map[string]any{
+		zonePolicy(zoneID),
+		{
+			"effect":    "allow",
+			"resources": map[string]string{"com.cloudflare.api.account." + accountID: "*"},
+			"permission_groups": []map[string]string{
+				{"id": permTunnelWrite},
+				{"id": permAccountSettingsRead},
+			},
+		},
+	})
+}
+
+func zonePolicy(zoneID string) map[string]any {
+	return map[string]any{
+		"effect":    "allow",
+		"resources": map[string]string{"com.cloudflare.api.account.zone." + zoneID: "*"},
+		"permission_groups": []map[string]string{
+			{"id": permDNSWrite},
+			{"id": permZoneRead},
+		},
+	}
+}
+
+func (c *Client) createToken(ctx context.Context, name string, policies []map[string]any) (value, id string, err error) {
+	body := map[string]any{"name": name, "policies": policies}
 	var out struct {
 		ID    string `json:"id"`
 		Value string `json:"value"`

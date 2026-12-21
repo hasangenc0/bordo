@@ -1,0 +1,1 @@
+{"version":1,"hostname":"agent.example.com","tunnel_token":"eyJhIjoiZmFrZS1hY2NvdW50IiwidCI6ImZha2UtdHVubmVsIiwicyI6ImZha2Utc2VjcmV0In0=","pair_hash":"8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4","llm_provider":"anthropic","llm_key":"sk-ant-fake<&>\"\\key-0123456789","cloudflare_api_token":"fake-cf-token_0123456789abcdef","cli_version":"v0.4.1"}

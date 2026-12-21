@@ -73,6 +73,7 @@ func Root() *cobra.Command {
 		UpgradeCmd(),
 		ProvisionCmd(),
 		PairCmd(),
+		BootCmd(),
 	)
 
 	return root

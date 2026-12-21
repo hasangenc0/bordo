@@ -85,6 +85,8 @@ type setupOpts struct {
 	deepSeekKey string
 	setupToken  string
 	skipGithub  bool
+	// baseURL is the public address to record on the server; empty means the server URL.
+	baseURL string
 }
 
 type setupStatusResp struct {
@@ -155,6 +157,9 @@ func runSetup(ctx context.Context, o setupOpts) error {
 	}
 
 	baseURL, llmModel, llmURL, registryURL := server, "", "", ""
+	if o.baseURL != "" {
+		baseURL = o.baseURL
+	}
 	if o.advanced {
 		if v := prompt(fmt.Sprintf("Public URL of this server [%s]: ", server), false); v != "" {
 			baseURL = v
