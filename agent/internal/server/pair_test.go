@@ -206,6 +206,24 @@ func TestBootstrapHashSeed(t *testing.T) {
 	}
 }
 
+// A 16-character seeded code pairs through /pair/complete's manager, burns after use, and a restart
+// (the hash is still in the environment) does not bring it back once a device is paired.
+func TestBootstrapHashSixteenCharsBurnsAcrossRestart(t *testing.T) {
+	const code = "ABCDEFGHJKMNPQRS"
+	t.Setenv("BORDO_PAIR_BOOTSTRAP_HASH", pairing.HashCode(code))
+	home := t.TempDir()
+	s := &Server{logger: newLogger("error"), home: home}
+	s.initPairing()
+	if _, tok, err := s.pair.Complete("1.1.1.1", code, "p"); err != nil || tok == "" {
+		t.Fatalf("16-char bootstrap code rejected: %v", err)
+	}
+	s2 := &Server{logger: newLogger("error"), home: home} // agent restarted, same env
+	s2.initPairing()
+	if _, _, err := s2.pair.Complete("1.1.1.1", code, "p"); err == nil {
+		t.Fatal("burned bootstrap code came back after a restart")
+	}
+}
+
 func newTextLogger(w *strings.Builder) *slog.Logger {
 	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelDebug}))
 }

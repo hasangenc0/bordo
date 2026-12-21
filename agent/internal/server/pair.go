@@ -28,7 +28,9 @@ func (s *Server) initPairing() {
 	}
 	s.pair = p
 	// A server created by 'bordo provision' is handed only the hash of its first pairing code.
-	if h := os.Getenv("BORDO_PAIR_BOOTSTRAP_HASH"); h != "" {
+	// Only while nothing is paired: the hash stays in the environment, and a restart after the first
+	// phone paired must not bring the burned code back.
+	if h := os.Getenv("BORDO_PAIR_BOOTSTRAP_HASH"); h != "" && len(p.List()) == 0 {
 		if err := p.SeedHash(h, bootstrapCodeTTL); err != nil {
 			s.logger.Warn("ignoring BORDO_PAIR_BOOTSTRAP_HASH", "error", err)
 		}

@@ -24,7 +24,22 @@ You never see the plumbing unless you want to.
 
 ## Get started (about 5 minutes)
 
-You need one thing: a Linux server you can SSH into (a $5/mo VPS is plenty) with Docker installed. Everything else, Bordo sets up.
+**From your phone.** You need the Bordo iOS app, a domain on Cloudflare, a Hetzner Cloud account with a project API token, and an LLM key (DeepSeek or Anthropic). The app creates a private server for you, with no inbound ports, reached through a Cloudflare Tunnel on your own account, then pairs your phone with it. Step by step: [`docs/guides/getting-started.md`](docs/guides/getting-started.md).
+
+> The phone setup flow is new and not yet tested on a device. The terminal path below is the tested one.
+
+**From a terminal** (same result):
+```bash
+export HCLOUD_TOKEN=... CLOUDFLARE_API_TOKEN=...
+bordo provision hetzner --name bordo --cloudflare-hostname agent.example.com
+```
+It prints a pairing code and a `bordo://pair?...` link for the app. Details: [`docs/guides/provisioning.md`](docs/guides/provisioning.md).
+
+Read before you trust it: [security model](docs/guides/security.md), [removing a server](docs/guides/removing-a-server.md), [FAQ](docs/guides/faq.md).
+
+### Already have a Linux server?
+
+You can also install on a machine you manage yourself (any Linux with Docker; a $5/mo VPS is plenty).
 
 **1. Install the Bordo CLI** (on the server):
 ```bash
@@ -121,7 +136,7 @@ You don't need any of this to use Bordo, but if you're wondering:
 | Observability | OpenTelemetry · VictoriaMetrics · Loki · Tempo |
 
 Full CLI walkthrough: [`docs/guides/running-with-the-cli.md`](docs/guides/running-with-the-cli.md).
-Building from source / contributing: [`docs/guides/getting-started.md`](docs/guides/getting-started.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md).
+Building from source / contributing: [`docs/guides/building-from-source.md`](docs/guides/building-from-source.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 
