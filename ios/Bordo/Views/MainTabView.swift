@@ -65,7 +65,11 @@ struct SettingsView: View {
                     }
                 }
                 Section {
-                    Button("Disconnect", role: .destructive) { Task { await connection.disconnect() } }
+                    Button("Disconnect", role: .destructive) {
+                        // Forget the last server, or the Servers screen would reopen it straight away.
+                        UserDefaults.standard.removeObject(forKey: "bordo.lastProfile")
+                        Task { await connection.disconnect() }
+                    }
                 }
                 // Only for servers the guided setup created, since it knows what to clean up.
                 if let p = connection.profile, p.createdBySetup {
@@ -80,7 +84,7 @@ struct SettingsView: View {
             .fullScreenCover(item: $removing) { p in
                 RemovalFlowHost(profile: p) { removed in
                     removing = nil
-                    if removed { Task { await connection.disconnect(); profiles.delete(p) } }
+                    if removed { UserDefaults.standard.removeObject(forKey: "bordo.lastProfile"); Task { await connection.disconnect(); profiles.delete(p) } }
                 }
             }
         }
