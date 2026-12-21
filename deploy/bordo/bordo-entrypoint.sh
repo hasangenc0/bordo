@@ -1,5 +1,6 @@
 #!/bin/sh
-# Starts a Bordo service with its secrets resolved by Varlock from Infisical.
+# Starts a Bordo service with its secrets resolved by Varlock from Infisical, or from the local
+# encrypted store (SECRETS_BACKEND=local, the default for new installs; see "Local backend" below).
 #
 #   ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/bordo-entrypoint"]   CMD ["<the service>", ...]
 #
@@ -29,6 +30,30 @@ valid() {
   esac
   [ -n "$1" ] && printf '%s\n' "$1" | LC_ALL=C grep -Eq "$2"
 }
+
+# Local backend: no Infisical, no Varlock. bordo-secrets-env opens the encrypted store with the master
+# key file (both mounted by Compose as file secrets), exports only the variables this service's schema
+# lists, and execs the service. It fails closed: a missing store, key or required secret stops start-up.
+#   BORDO_VAULT_FILE      default /run/secrets/bordo_vault
+#   BORDO_VAULT_KEY_FILE  default /run/secrets/bordo_vault_key
+# An install with Infisical settings but no SECRETS_BACKEND keeps using Infisical.
+BACKEND=${SECRETS_BACKEND:-}
+if [ -z "$BACKEND" ]; then
+  if [ -n "${INFISICAL_PROJECT_ID:-}" ]; then BACKEND=infisical; else BACKEND=local; fi
+fi
+case $BACKEND in
+  local)
+    [ "$#" -gt 0 ] || fail "no command given"
+    command -v bordo-secrets-env >/dev/null 2>&1 || fail "bordo-secrets-env is missing from this image; update the image"
+    exec bordo-secrets-env \
+      --schema "${BORDO_SCHEMA:-/etc/bordo/service.env.schema}" \
+      --store "${BORDO_VAULT_FILE:-/run/secrets/bordo_vault}" \
+      --key "${BORDO_VAULT_KEY_FILE:-/run/secrets/bordo_vault_key}" \
+      -- "$@"
+    ;;
+  infisical) ;;
+  *) fail "SECRETS_BACKEND must be local or infisical" ;;
+esac
 
 SITE_URL=${INFISICAL_SITE_URL:-https://app.infisical.com}
 PROJECT_ID=${INFISICAL_PROJECT_ID:-}

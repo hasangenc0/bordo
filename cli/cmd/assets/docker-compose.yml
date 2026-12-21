@@ -22,13 +22,17 @@ services:
       - BORDO_TEMPO_URL=http://tempo:3200
       # BORDO_AUTH_TOKEN (the admin token) is fetched from Infisical at start; see docs/guides/secrets.md.
       - INFISICAL_SITE_URL=${INFISICAL_SITE_URL:-https://app.infisical.com}
-      - INFISICAL_PROJECT_ID=${INFISICAL_PROJECT_ID:?run 'bordo secrets init' to set up secrets}
+      - INFISICAL_PROJECT_ID=${INFISICAL_PROJECT_ID:-}
       - INFISICAL_ENVIRONMENT=${INFISICAL_ENVIRONMENT:-prod}
-      - INFISICAL_CLIENT_ID=${INFISICAL_CLIENT_ID:?run 'bordo secrets init' to set up secrets}
+      - INFISICAL_CLIENT_ID=${INFISICAL_CLIENT_ID:-}
+      # local (default for new installs) or infisical; empty picks infisical when a project is configured.
+      - SECRETS_BACKEND=${SECRETS_BACKEND:-}
       # OAuth App client id for "Connect GitHub" in the console (Device Flow enabled).
       - BORDO_GITHUB_CLIENT_ID=${BORDO_GITHUB_CLIENT_ID:-}
     secrets:
       - infisical_client_secret
+      - bordo_vault
+      - bordo_vault_key
     volumes:
       - bordod-data:/data
     healthcheck:
@@ -51,9 +55,11 @@ services:
       - BORDO_CP_URL=http://bordod:7401
       # BORDO_TOKEN, BORDO_AGENT_TOKEN and the model keys come from Infisical at start.
       - INFISICAL_SITE_URL=${INFISICAL_SITE_URL:-https://app.infisical.com}
-      - INFISICAL_PROJECT_ID=${INFISICAL_PROJECT_ID:?run 'bordo secrets init' to set up secrets}
+      - INFISICAL_PROJECT_ID=${INFISICAL_PROJECT_ID:-}
       - INFISICAL_ENVIRONMENT=${INFISICAL_ENVIRONMENT:-prod}
-      - INFISICAL_CLIENT_ID=${INFISICAL_CLIENT_ID:?run 'bordo secrets init' to set up secrets}
+      - INFISICAL_CLIENT_ID=${INFISICAL_CLIENT_ID:-}
+      # local (default for new installs) or infisical; empty picks infisical when a project is configured.
+      - SECRETS_BACKEND=${SECRETS_BACKEND:-}
       - BORDO_CHAT_DB=/data/agent-chats.db
       - BORDO_WORKSPACE=/data/workspaces
       - BORDO_SANDBOX_URL=http://bordo-sandbox:7403
@@ -82,6 +88,8 @@ services:
     memswap_limit: 512m
     secrets:
       - infisical_client_secret
+      - bordo_vault
+      - bordo_vault_key
     volumes:
       - agent-data:/data
       - agent-workspaces:/data/workspaces
@@ -157,12 +165,16 @@ services:
     environment:
       # BORDO_SUPERVISOR_TOKEN comes from Infisical (/shared) at start.
       - INFISICAL_SITE_URL=${INFISICAL_SITE_URL:-https://app.infisical.com}
-      - INFISICAL_PROJECT_ID=${INFISICAL_PROJECT_ID:?run 'bordo secrets init' to set up secrets}
+      - INFISICAL_PROJECT_ID=${INFISICAL_PROJECT_ID:-}
       - INFISICAL_ENVIRONMENT=${INFISICAL_ENVIRONMENT:-prod}
-      - INFISICAL_CLIENT_ID=${INFISICAL_CLIENT_ID:?run 'bordo secrets init' to set up secrets}
+      - INFISICAL_CLIENT_ID=${INFISICAL_CLIENT_ID:-}
+      # local (default for new installs) or infisical; empty picks infisical when a project is configured.
+      - SECRETS_BACKEND=${SECRETS_BACKEND:-}
       - BORDO_SUPERVISOR_PORT=7404
     secrets:
       - infisical_client_secret
+      - bordo_vault
+      - bordo_vault_key
     volumes:
       # Set DOCKER_SOCKET in bordo.conf for a non-default socket (rootless Docker, Colima, ...).
       - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
@@ -196,13 +208,17 @@ services:
     environment:
       # BORDO_AGENT_TOKEN and BORDO_CONSOLE_PASSWORD come from Infisical at start.
       - INFISICAL_SITE_URL=${INFISICAL_SITE_URL:-https://app.infisical.com}
-      - INFISICAL_PROJECT_ID=${INFISICAL_PROJECT_ID:?run 'bordo secrets init' to set up secrets}
+      - INFISICAL_PROJECT_ID=${INFISICAL_PROJECT_ID:-}
       - INFISICAL_ENVIRONMENT=${INFISICAL_ENVIRONMENT:-prod}
-      - INFISICAL_CLIENT_ID=${INFISICAL_CLIENT_ID:?run 'bordo secrets init' to set up secrets}
+      - INFISICAL_CLIENT_ID=${INFISICAL_CLIENT_ID:-}
+      # local (default for new installs) or infisical; empty picks infisical when a project is configured.
+      - SECRETS_BACKEND=${SECRETS_BACKEND:-}
     mem_limit: 64m
     memswap_limit: 64m
     secrets:
       - infisical_client_secret
+      - bordo_vault
+      - bordo_vault_key
     depends_on:
       - bordo-agent
     restart: unless-stopped
@@ -250,11 +266,15 @@ services:
       - "host.docker.internal:host-gateway"
     environment:
       - INFISICAL_SITE_URL=${INFISICAL_SITE_URL:-https://app.infisical.com}
-      - INFISICAL_PROJECT_ID=${INFISICAL_PROJECT_ID:?run 'bordo secrets init' to set up secrets}
+      - INFISICAL_PROJECT_ID=${INFISICAL_PROJECT_ID:-}
       - INFISICAL_ENVIRONMENT=${INFISICAL_ENVIRONMENT:-prod}
-      - INFISICAL_CLIENT_ID=${INFISICAL_CLIENT_ID:?run 'bordo secrets init' to set up secrets}
+      - INFISICAL_CLIENT_ID=${INFISICAL_CLIENT_ID:-}
+      # local (default for new installs) or infisical; empty picks infisical when a project is configured.
+      - SECRETS_BACKEND=${SECRETS_BACKEND:-}
     secrets:
       - infisical_client_secret
+      - bordo_vault
+      - bordo_vault_key
     # The entrypoint renders its schema into /tmp, and varlock caches there.
     tmpfs:
       - /tmp:size=16m,mode=1777
@@ -273,8 +293,14 @@ services:
 # The only secret kept on this host: the Infisical machine identity's client secret (mode 0400, written
 # by 'bordo secrets init'). Every other secret is fetched from Infisical when a container starts.
 secrets:
+  # Which of these three are real files depends on the backend (bordo.conf): the unused ones point at
+  # /dev/null, so 'docker compose up' never needs a file the install does not have.
   infisical_client_secret:
-    file: ./secrets/infisical_client_secret
+    file: ${BORDO_INFISICAL_CREDENTIAL_FILE:-./secrets/infisical_client_secret}
+  bordo_vault:
+    file: ${BORDO_VAULT_FILE:-/dev/null}
+  bordo_vault_key:
+    file: ${BORDO_VAULT_KEY_FILE:-/dev/null}
 
 networks:
   sandbox: {}

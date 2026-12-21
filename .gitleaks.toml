@@ -14,4 +14,6 @@ regexes = ['''518d7f7969b764df628bb4b1088f0f154901dc4e''']
 paths = [
   '''cli/internal/cloudinit/cloudinit_test\.go''',
   '''cli/internal/cloudinit/testdata/.*''',
+  # The Cloudflare client tests use a made-up bearer token against a fake API.
+  '''cli/internal/cloudflare/cloudflare_test\.go''',
 ]
