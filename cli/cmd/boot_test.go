@@ -150,7 +150,7 @@ func TestBootAnthropic(t *testing.T) {
 	if v, _ := r.secret(t, "ANTHROPIC_API_KEY"); v != c.LLMKey {
 		t.Error("anthropic key not stored")
 	}
-	if len(r.setups) != 1 || r.setups[0].deepSeekKey != anthropicSetupPlaceholder {
+	if len(r.setups) != 1 || r.setups[0].deepSeekKey != anthropicSetupPlaceholder || r.setups[0].llmProvider != "anthropic" {
 		t.Errorf("setup opts %+v", r.setups)
 	}
 }
