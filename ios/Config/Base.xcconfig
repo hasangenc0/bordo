@@ -1,0 +1,3 @@
+// Shared build settings. Your signing team lives in Local.xcconfig (git-ignored) so that
+// `xcodegen generate` no longer wipes it:  echo 'DEVELOPMENT_TEAM = <your team id>' > ios/Config/Local.xcconfig
+#include? "Local.xcconfig"
