@@ -16,6 +16,35 @@ server. Background: [ADR-0009](../architecture/ADR-0009-managing-integrations-fr
   restart services. Edit the value in Infisical's own app or website, then restart the affected service
   here: secrets are read when a container starts.
 
+## Adding a deploy machine (a region)
+
+Ask the agent to add a region ("add a machine in us-east"). On a server made by the phone app it does the
+whole job itself with `region_add_machine`, after you approve a card that says what it will create (server
+type, location, region) and that it costs money on your Hetzner account:
+
+1. It adds one tunnel route so the new machine can reach Bordo's control plane: the node-facing paths
+   `/fleet/redeem`, `/fleet/register`, `/fleet/desired-state` and `/fleet/status` of your agent's hostname
+   go to the control plane, ahead of the agent's own route. Each needs a single-use join token or a
+   per-region cluster token. The admin API (`/v1/...`) is not exposed.
+2. It creates the Hetzner server (default `cx23`, Ubuntu 24.04, `fsn1`, falling back to `nbg1` then `hel1`
+   when a location has no capacity) with a firewall, and a first-boot script that installs k3s and joins
+   with a one-time token. Nothing SSHes in.
+3. It records the machine's IP, so `app_endpoints` returns full URLs. Then ask for `region_health` until the
+   region is healthy (3 to 6 minutes) and deploy.
+
+Asking again for a region that already has a machine returns it; it never makes a second one. Everything it
+creates is labelled `managed-by=bordo-app`, `bordo-region=<region>` and `bordo-parent=<your server's name>`,
+so `region_remove_machine` and the app's "remove server" flow can find and delete exactly those.
+
+**Firewall.** The machine only calls out (to the control plane over HTTPS, to GitHub and the image registry),
+so outbound is open and there is no inbound SSH or Kubernetes API port. The one inbound rule is TCP
+30000-32767 (where deployed apps listen) from your agent server's IP only, which is what lets the agent
+probe the apps it deployed. Tunnel routes from `domain_publish` reach apps on the agent's own machine, not on
+other machines. If the agent server's IP cannot be found, no inbound rule is added at all.
+
+Without the Hetzner token on the server (`HCLOUD_TOKEN`), the tool says so and returns the manual join
+command, with the control-plane address filled in, for you to run as root on any Ubuntu machine.
+
 ## Turn on restarts from the app
 
 The restart button needs the supervisor, which is off by default because it holds the Docker socket
