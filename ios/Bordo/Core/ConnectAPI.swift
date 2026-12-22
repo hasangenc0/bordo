@@ -19,7 +19,7 @@ struct CatalogAddError: LocalizedError, Equatable {
 }
 
 /// What the Connect screens need from the agent. `AgentClient` implements it; tests use a fake.
-protocol ConnectAPI: Sendable {
+protocol ConnectAPI: UpdateAPI {
     func githubStatus() async throws -> GitHubStatus
     func githubDeviceStart() async throws -> DeviceStart
     func githubDeviceStatus() async throws -> DeviceStatus
@@ -40,6 +40,24 @@ protocol ConnectAPI: Sendable {
     func opsSecrets() async throws -> OpsSecrets
     func opsStatus() async throws -> OpsStatus
     func opsRestart(_ services: [String]) async throws
+}
+
+extension AgentClient {
+    // MARK: Updates (through the agent, which forwards to the supervisor)
+
+    func updateStatus() async throws -> UpdateStatus {
+        // A fresh connection every time: the agent restarts during an update and a pooled one would be dead.
+        UpdateStatus(json: try await send("/ops/update/status", fresh: true))
+    }
+
+    func updateApply(version: String?) async throws {
+        let body: JSON = version.map { ["version": .string($0)] } ?? [:]
+        try await send("/ops/update/apply", method: "POST", body: body, fresh: true)
+    }
+
+    func updateRollback() async throws {
+        try await send("/ops/update/rollback", method: "POST", body: [:], fresh: true)
+    }
 }
 
 extension AgentClient: ConnectAPI {

@@ -22,6 +22,7 @@ struct ConnectView: View {
         List {
             GitHubSection(api: api, mcp: mcp)
             MCPSection(api: api, model: mcp)
+            UpdatesSection(api: api, afterAgentRestart: afterAgentRestart)
             ServicesSection(api: api, afterAgentRestart: afterAgentRestart)
         }
         .navigationTitle("Connect")

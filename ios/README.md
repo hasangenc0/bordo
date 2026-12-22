@@ -32,6 +32,10 @@ the web console's BFF does. Nothing new needs to be exposed on the server.
 
 The app can create a server for you (Cloudflare sign-in, Hetzner token, LLM key) and pair itself with it. This flow is new and not yet tested on a device; the terminal path (`bordo provision hetzner`) is the reference. See [getting-started](../docs/guides/getting-started.md) and the [security model](../docs/guides/security.md). The Cloudflare login returns through the page in [`deploy/oauth-bounce`](../deploy/oauth-bounce/README.md).
 
+## Updating a server from the phone
+
+Server tab, Connect, **Updates** shows the Bordo version on the server and whether a newer release exists. **Update now** asks the server's update helper (the supervisor) to pull the release and restart the stack part by part; it rolls back by itself if the new version does not start, and **Go back to the previous version** reverses a finished update. The app polls `/ops/update/status` over a fresh connection each time and treats failed polls as the agent restarting. Servers without the helper show a plain "not switched on" message. Only the phone can start an update: the agent has no tool for it. Code: `Core/UpdateLogic.swift`, `Models/UpdateModels.swift`, `Views/UpdatesSection.swift`.
+
 ## Build
 
 ```
