@@ -45,6 +45,16 @@ How to reduce the exposure:
 - Treat a leaked or suspicious server like a leaked token: rotate the LLM key, then remove the server ([removing-a-server.md](removing-a-server.md)); removing it deletes the tunnel.
 - Roadmap, not done yet: clearing or rotating boot data after first boot so the metadata service no longer holds live secrets.
 
+## Updates and the Docker socket
+
+A phone-made server runs a small supervisor that can update the stack from the app. It mounts the Docker
+socket, which is root-equivalent on the host, so it only talks to the agent over a private network, only
+accepts a token, and only pulls images listed in the release manifest (`bordo-release.json`): Bordo's own
+repositories under `ghcr.io/hasangenc0/`, pinned by digest, one repository per service. The agent can never
+trigger an update or restart: those endpoints are not tools and need your device token, so a prompt-injected
+page or file cannot change what the server runs. If you do not want this trade-off, remove `supervisor` from
+`COMPOSE_PROFILES` in `bordo.conf` and update over SSH instead.
+
 ## Revoking a device
 
 Each phone has its own token. The agent lists paired devices (`GET /devices`: name, created, last seen, never tokens) and revokes one at once (`DELETE /devices/{id}`). Revoking one phone does not affect others. A "revoke" button in the app is not yet verified. The older `BORDO_AGENT_TOKEN` keeps working until you rotate it (`bordo secrets init --rotate` on the server).

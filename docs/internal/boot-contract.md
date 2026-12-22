@@ -111,7 +111,8 @@ All idempotent, so a failed run is fixed by running it again:
 
 1. Refuse the file when group or others can read it, or when `version` is not 1.
 2. Initialise the local secrets backend (`bordo secrets init --local`, which keeps existing values).
-3. Store `CLOUDFLARE_TUNNEL_TOKEN` and set `COMPOSE_PROFILES=cloudflare` (when `tunnel_token`); store
+3. Set `COMPOSE_PROFILES=supervisor` (`cloudflare,supervisor` when `tunnel_token`; the supervisor is what lets
+   the phone update the stack); store `CLOUDFLARE_TUNNEL_TOKEN`; store
    `CLOUDFLARE_API_TOKEN`; store `ANTHROPIC_API_KEY` (when the provider is `anthropic`); write
    `BORDO_PAIR_BOOTSTRAP_HASH` to `bordo.conf`.
 4. `bordo platform install` and `bordo platform up`.

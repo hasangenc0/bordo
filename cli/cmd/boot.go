@@ -122,13 +122,14 @@ func runBoot(ctx context.Context, e bootEnv, cfgPath string) (err error) {
 	if err = e.initSecrets(e.deployDir); err != nil {
 		return err
 	}
-	conf := map[string]string{}
+	// The supervisor is what lets the phone update the stack, so a phone-made server always has it.
+	conf := map[string]string{"COMPOSE_PROFILES": "supervisor"}
 	if c.TunnelToken != "" {
 		logf("storing the Cloudflare Tunnel token")
 		if err = e.setSecret(e.deployDir, "CLOUDFLARE_TUNNEL_TOKEN", c.TunnelToken); err != nil {
 			return err
 		}
-		conf["COMPOSE_PROFILES"] = "cloudflare"
+		conf["COMPOSE_PROFILES"] = "cloudflare,supervisor"
 	}
 	if c.CloudflareAPIToken != "" {
 		logf("storing the Cloudflare API token for the agent")
