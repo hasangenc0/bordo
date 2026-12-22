@@ -13,7 +13,7 @@ COPY build/ build/
 COPY cli/ cli/
 RUN cd cli && CGO_ENABLED=0 GOWORK=off go build -ldflags="-s -w" -o /bordo-secrets-env ./bordo-secrets-env
 
-FROM node:20-alpine AS frontend-build
+FROM node:26-alpine AS frontend-build
 WORKDIR /app
 COPY console/frontend/package.json ./
 RUN npm install --no-audit --no-fund
