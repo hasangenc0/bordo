@@ -257,3 +257,32 @@ func TestAppEndpointsAddsPublicURLs(t *testing.T) {
 		t.Error("no token, no public_urls")
 	}
 }
+
+// A server made from the phone app names its tunnel after the server, not "bordo": the tunnel is
+// found by the rule that routes the agent.
+func TestTunnelIDFindsThePhoneMadeTunnelByItsAgentRoute(t *testing.T) {
+	t.Setenv("BORDO_TUNNEL_NAME", "")
+	configs := map[string][]any{
+		"other": {map[string]any{"hostname": "www.example.com", "service": "http://elsewhere:80"}, map[string]any{"service": "http_status:404"}},
+		"mine":  {map[string]any{"hostname": "agent1.example.com", "service": "http://bordo-agent:7402"}, map[string]any{"service": "http_status:404"}},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ok := func(v any) { _ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": v}) }
+		switch p := r.URL.Path; {
+		case p == "/accounts/acc/cfd_tunnel":
+			ok([]any{map[string]any{"id": "other"}, map[string]any{"id": "mine"}})
+		case strings.HasPrefix(p, "/accounts/acc/cfd_tunnel/") && strings.HasSuffix(p, "/configurations"):
+			id := strings.TrimSuffix(strings.TrimPrefix(p, "/accounts/acc/cfd_tunnel/"), "/configurations")
+			ok(map[string]any{"config": map[string]any{"ingress": configs[id]}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	c := newCFClient("tok")
+	c.base = srv.URL
+	id, err := c.tunnelID(context.Background(), "acc")
+	if err != nil || id != "mine" {
+		t.Fatalf("got %q, %v; want the tunnel that routes the agent", id, err)
+	}
+}

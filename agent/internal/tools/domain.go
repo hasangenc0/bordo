@@ -117,10 +117,15 @@ func (c *cfClient) zoneFor(ctx context.Context, hostname string) (*cfZone, error
 	return nil, fmt.Errorf("%s is not on this Cloudflare account: add the domain to Cloudflare first (or use a domain that is)", hostname)
 }
 
-// tunnelID finds the platform's tunnel by name.
+// tunnelID finds the platform's tunnel: by BORDO_TUNNEL_NAME when set, otherwise the tunnel that
+// routes the agent (servers made from the phone app name their tunnel after the server, so the
+// default name "bordo" would not exist), and finally one named "bordo".
 func (c *cfClient) tunnelID(ctx context.Context, account string) (string, error) {
 	name := os.Getenv("BORDO_TUNNEL_NAME")
 	if name == "" {
+		if t, err := c.agentTunnelIn(ctx, account, ""); err == nil {
+			return t.tunnel, nil
+		}
 		name = "bordo"
 	}
 	var ts []struct {
