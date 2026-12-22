@@ -7,6 +7,7 @@ import "os"
 func NewBordoToolRegistry(cp *CPClient) *ToolRegistry {
 	r := NewToolRegistry()
 	cf := newCFClient(os.Getenv("CLOUDFLARE_API_TOKEN"))
+	hc := newHCClient(os.Getenv("HCLOUD_TOKEN"))
 
 	r.Register(PingTool())
 
@@ -65,6 +66,8 @@ func NewBordoToolRegistry(cp *CPClient) *ToolRegistry {
 	// Region / fleet tools
 	r.Register(regionListTool(cp))
 	r.Register(regionAddTool(cp))
+	r.Register(regionAddMachineTool(cp, cf, hc))
+	r.Register(regionRemoveMachineTool(cf, hc))
 	r.Register(regionSetHostTool(cp))
 	r.Register(regionHealthTool(cp))
 	r.Register(fleetOverviewTool(cp))

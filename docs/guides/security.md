@@ -17,7 +17,7 @@ What protects a Bordo server, what does not, and what you can do about the gaps.
 
 ## What stays on your phone
 
-The Cloudflare and Hetzner tokens the app uses to create your server are kept in the **iOS Keychain**, on your device, and are not sent to the Bordo server. The Cloudflare token never goes anywhere but Cloudflare. Not yet verified on a device: exactly when the app drops each token after setup; the app is meant to ask for the least it needs and to let you remove them.
+The Cloudflare and Hetzner tokens the app uses to create your server are kept in the **iOS Keychain**, on your device. The Cloudflare token never goes anywhere but Cloudflare. If you let the app pass your Hetzner token on, the server also keeps a copy (next section). Not yet verified on a device: exactly when the app drops each token after setup; the app is meant to ask for the least it needs and to let you remove them.
 
 ## What the server's boot data contains
 
@@ -27,7 +27,17 @@ Hetzner passes the server its first-boot script as "user data", and **the instan
 - your **LLM API key**, if you chose to provision it that way (`--llm-key-from-env`),
 - the pairing code's hash (harmless).
 
-Say it plainly: a process on the server, including code an agent runs for you, can read these. After first boot they are also kept in the server's secret store, which is encrypted at rest with a key on the same machine, so root on the server can read them. Your Hetzner and Cloudflare account tokens are not in the boot data.
+Say it plainly: a process on the server, including code an agent runs for you, can read these. After first boot they are also kept in the server's secret store, which is encrypted at rest with a key on the same machine, so root on the server can read them. The optional Hetzner token, when you choose to give it to the server, is part of the boot data too.
+
+## The Hetzner token on the server (adding machines)
+
+If the server has a Hetzner token (`HCLOUD_TOKEN`, optional), the agent can add and remove deploy machines itself (`region_add_machine`, `region_remove_machine`). Be clear about what that means:
+
+- The token sits in the server's local secret store, so **root on the server can read it**, and so can anything that reads the boot data (above). Anyone holding it can **create and delete servers, firewalls and other resources in that Hetzner project**, not only the ones Bordo made. Use a token from a project that holds only Bordo's servers, and rotate it if you suspect anything.
+- The agent never prints it: it is scrubbed from every tool error and result. Creating or deleting a machine is **approval-gated**: the app shows a card saying what will be created or deleted, and for a new server that it costs money. Deletion only touches servers and firewalls that carry Bordo's labels for that region and your server.
+- To let a new machine join, the agent adds a Cloudflare Tunnel route that exposes only the four node-facing control-plane paths on the agent's hostname: `/fleet/redeem`, `/fleet/register`, `/fleet/desired-state` and `/fleet/status`. Each requires a single-use join token or a per-region cluster token; the admin API is not routed. The join token is also in the new machine's boot data, is single-use and expires within minutes.
+- Removing the server from the app also deletes the machines the agent added for it.
+- No Hetzner token on the server? Nothing changes for you: the agent falls back to giving you a join command to run yourself.
 
 How to reduce the exposure:
 

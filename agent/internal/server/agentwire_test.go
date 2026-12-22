@@ -44,9 +44,14 @@ func TestReadOnlyToolNamesExistAndNeverGateAnApproval(t *testing.T) {
 			t.Errorf("%q needs approval, so it cannot be read-only", name)
 		}
 	}
-	for _, mutating := range []string{"code_write_file", "code_edit_file", "code_commit_push", "code_merge_pr", "deploy", "rollback", "project_delete", "region_add", "write", "edit", "bash", "remember", "task"} {
+	for _, mutating := range []string{"code_write_file", "code_edit_file", "code_commit_push", "code_merge_pr", "deploy", "rollback", "project_delete", "region_add", "region_add_machine", "region_remove_machine", "write", "edit", "bash", "remember", "task"} {
 		if readOnlyTools[mutating] {
 			t.Errorf("%q must not be read-only", mutating)
+		}
+	}
+	for _, gated := range []string{"region_add_machine", "region_remove_machine", "domain_publish"} {
+		if tool := s.tools.Get(gated); tool == nil || tool.ApprovalSummary == nil {
+			t.Errorf("%q must ask the user to approve", gated)
 		}
 	}
 	for _, want := range []string{"bash", "read", "write", "edit", "glob", "grep", "skill", "todo_write", "remember", "task"} {

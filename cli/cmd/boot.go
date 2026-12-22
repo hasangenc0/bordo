@@ -151,6 +151,10 @@ func runBoot(ctx context.Context, e bootEnv, cfgPath string) (err error) {
 	if c.PairHash != "" {
 		conf["BORDO_PAIR_BOOTSTRAP_HASH"] = c.PairHash
 	}
+	if c.Hostname != "" {
+		// The agent needs its own public name to give new machines a control plane address.
+		conf["BORDO_PUBLIC_HOSTNAME"] = c.Hostname
+	}
 	if len(conf) > 0 {
 		step = "settings"
 		if err = e.mergeConf(confPath(e.deployDir), conf); err != nil {

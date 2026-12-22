@@ -4,7 +4,7 @@ Removing a server stops its charges and deletes everything on it. There is no un
 
 ## From the app
 
-App: open the server's settings and choose to remove it. The app is meant to delete the server, its firewall, the tunnel and the DNS record. This flow is not yet verified on a device; if it errors, use the CLI below, then check the list at the end.
+App: open the server's settings and choose to remove it. The app is meant to delete the server, its firewall, the tunnel and the DNS record, and any deploy machines (and their firewalls) the agent added, found by their `bordo-parent` label. This flow is not yet verified on a device; if it errors, use the CLI below, then check the list at the end.
 
 ## From the CLI
 

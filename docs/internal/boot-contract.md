@@ -60,7 +60,7 @@ key except `version` is omitted when empty.
 | key | meaning |
 | --- | --- |
 | `version` | always `1`. A server refuses any other value. |
-| `hostname` | public hostname of the agent, lowercase, no scheme or port. Recorded as the server's base URL (`https://<hostname>`). |
+| `hostname` | public hostname of the agent, lowercase, no scheme or port. Recorded as the server's base URL (`https://<hostname>`) and written to `bordo.conf` as `BORDO_PUBLIC_HOSTNAME`, which the agent uses to give machines it adds a control-plane address. |
 | `tunnel_token` | Cloudflare Tunnel connector token. Stored as `CLOUDFLARE_TUNNEL_TOKEN`; turns on the compose `cloudflare` profile. |
 | `pair_hash` | lowercase hex SHA-256 of the normalised first pairing code (see section 5). Written to `bordo.conf` as `BORDO_PAIR_BOOTSTRAP_HASH`. |
 | `llm_provider` | `deepseek` or `anthropic`. Required when `llm_key` is set. |
