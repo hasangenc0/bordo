@@ -57,6 +57,12 @@ type bootEnv struct {
 	platformInstall func() error
 	platformUp      func() error
 	setup           func(ctx context.Context, o setupOpts) error
+
+	// guardMetadata keeps containers away from the provider's metadata service; scrubTraces removes
+	// cloud-init's copies of the boot data. Both are best effort (a failure is logged, never fatal),
+	// and nil in tests that do not care.
+	guardMetadata func() error
+	scrubTraces   func(needles [][]byte) error
 }
 
 func defaultBootEnv(log io.Writer) bootEnv {
@@ -73,6 +79,10 @@ func defaultBootEnv(log io.Writer) bootEnv {
 		platformInstall: func() error { return runPlatformInstall(false, true) },
 		platformUp:      func() error { return runPlatformUp(false, true) },
 		setup:           runSetup,
+		guardMetadata:   func() error { return installMetadataGuard(defaultSystemdDir, systemctl) },
+		scrubTraces: func(needles [][]byte) error {
+			return scrubBootTraces(defaultTraceLocations(), needles)
+		},
 	}
 }
 
@@ -101,6 +111,9 @@ func runBoot(ctx context.Context, e bootEnv, cfgPath string) (err error) {
 		logf("already provisioned")
 		if fileExists(cfgPath) {
 			_ = shred(cfgPath) // a leftover copy of the secrets has no reason to stay
+		}
+		if e.scrubTraces != nil {
+			_ = e.scrubTraces(nil) // cloud-init's copies; no secrets are known on this path
 		}
 		return nil
 	}
@@ -163,6 +176,14 @@ func runBoot(ctx context.Context, e bootEnv, cfgPath string) (err error) {
 		}
 	}
 
+	if e.guardMetadata != nil {
+		// Before any container exists, so nothing the agent runs can read the boot data from the
+		// provider's metadata service.
+		if gerr := e.guardMetadata(); gerr != nil {
+			logf("warning: could not block containers from the metadata service: %v", gerr)
+		}
+	}
+
 	step = "platform"
 	logf("installing and starting the platform")
 	if err = e.platformInstall(); err != nil {
@@ -188,8 +209,15 @@ func runBoot(ctx context.Context, e bootEnv, cfgPath string) (err error) {
 	}
 
 	step = "cleanup"
+	raw, _ := os.ReadFile(cfgPath)
 	if err = shred(cfgPath); err != nil {
 		return fmt.Errorf("removing the boot configuration: %w", err)
+	}
+	if e.scrubTraces != nil {
+		canon, _ := c.Marshal()
+		if serr := e.scrubTraces(bootNeedles(secrets, raw, canon)); serr != nil {
+			logf("warning: could not remove every copy of the boot data: %v", serr)
+		}
 	}
 	if err = os.MkdirAll(e.stateDir, 0o755); err != nil {
 		return err
