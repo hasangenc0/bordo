@@ -73,6 +73,15 @@ func (s *Server) newProvider(model string) (harness.Provider, string) {
 	}
 	p := harness.NewOpenAI(token, m, apiURL)
 	p.Headers = harness.ParseHeaders(os.Getenv("BORDO_LLM_HEADERS"))
+	// BORDO_LLM_VISION=1 / 0 overrides the guess made from the model name.
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("BORDO_LLM_VISION"))) {
+	case "1", "true", "yes":
+		v := true
+		p.VisionOn = &v
+	case "0", "false", "no":
+		v := false
+		p.VisionOn = &v
+	}
 	if client != nil {
 		p.HTTP = client
 	}

@@ -99,7 +99,7 @@ func supportsVision(p harness.Provider) bool {
 
 // noVisionMessage is what the user sees when they attach a picture and the model cannot read it. The
 // message is not sent, so nothing is lost and they can resend it without the picture.
-const noVisionMessage = "The model this server uses can't look at pictures. Add an Anthropic API key under Connect → Secrets & services (ANTHROPIC_API_KEY) to switch to Claude, or send the message without the picture."
+const noVisionMessage = "The model this server uses can't look at pictures. Switch to a model that can (ANTHROPIC_API_KEY under Connect → Secrets & services, or a DeepSeek Flash model), or send the message without the picture."
 
 // saveImages stores the pictures of a message and returns their references.
 func (s *Server) saveImages(chatID string, imgs []harness.Image) ([]chatstore.ImageRef, error) {

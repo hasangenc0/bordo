@@ -3,6 +3,7 @@ package harness
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,6 +18,9 @@ type OpenAI struct {
 	Model  string
 	APIURL string
 	HTTP   *http.Client
+	// VisionOn forces image input on (true) or off (false); nil decides from the model name: a
+	// DeepSeek "flash" model reads images, other models are assumed not to. BORDO_LLM_VISION sets it.
+	VisionOn *bool
 	// Headers are sent on every request in addition to the bearer token, for gateways that
 	// authenticate separately (Cloudflare AI Gateway's cf-aig-authorization, for one).
 	Headers map[string]string
@@ -42,6 +46,14 @@ func NewOpenAI(token, model, url string) *OpenAI {
 	return &OpenAI{Token: token, Model: model, APIURL: url, HTTP: &http.Client{Timeout: 180 * time.Second}}
 }
 
+// Vision reports whether the configured model accepts image input.
+func (o *OpenAI) Vision() bool {
+	if o.VisionOn != nil {
+		return *o.VisionOn
+	}
+	return strings.Contains(strings.ToLower(o.Model), "flash")
+}
+
 func (o *OpenAI) Name() string { return "openai-compatible:" + o.Model }
 
 type oaiTool struct {
@@ -64,6 +76,32 @@ type oaiMessage struct {
 	// back on every earlier assistant turn that had one, or the API answers 400; without tools it
 	// is ignored. Other providers never set it.
 	ReasoningContent string `json:"reasoning_content,omitempty"`
+	// Parts, when set, replaces Content with a multi-part array (text and pictures).
+	Parts []oaiPart `json:"-"`
+}
+
+// oaiPart is one piece of a multi-part user message: text, or a picture as a data URL.
+type oaiPart struct {
+	Type     string       `json:"type"`
+	Text     string       `json:"text,omitempty"`
+	ImageURL *oaiImageURL `json:"image_url,omitempty"`
+}
+
+type oaiImageURL struct {
+	URL string `json:"url"`
+}
+
+// MarshalJSON sends "content" as an array of parts when the message carries pictures, and as the
+// plain string every other message uses.
+func (m oaiMessage) MarshalJSON() ([]byte, error) {
+	type plain oaiMessage
+	if len(m.Parts) == 0 {
+		return json.Marshal(plain(m))
+	}
+	return json.Marshal(struct {
+		plain
+		Content []oaiPart `json:"content"`
+	}{plain(m), m.Parts})
 }
 
 type oaiToolCall struct {
@@ -124,7 +162,16 @@ func toOAI(system string, msgs []Message) []oaiMessage {
 			for _, r := range m.ToolResults {
 				out = append(out, oaiMessage{Role: "tool", ToolCallID: r.ID, Content: r.Content})
 			}
-			if m.Text != "" {
+			if len(m.Images) > 0 {
+				parts := make([]oaiPart, 0, len(m.Images)+1)
+				for _, im := range m.Images {
+					parts = append(parts, oaiPart{Type: "image_url", ImageURL: &oaiImageURL{URL: "data:" + im.MediaType + ";base64," + base64.StdEncoding.EncodeToString(im.Data)}})
+				}
+				if m.Text != "" {
+					parts = append(parts, oaiPart{Type: "text", Text: m.Text})
+				}
+				out = append(out, oaiMessage{Role: "user", Parts: parts})
+			} else if m.Text != "" {
 				out = append(out, oaiMessage{Role: "user", Content: m.Text})
 			}
 		}
