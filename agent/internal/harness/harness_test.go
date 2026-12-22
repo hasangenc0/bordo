@@ -881,7 +881,7 @@ func TestAnthropicSendsPicturesBeforeTheText(t *testing.T) {
 	if !(&Anthropic{}).Vision() {
 		t.Error("Claude models can see pictures")
 	}
-	if _, ok := Provider(&OpenAI{}).(VisionProvider); ok {
-		t.Error("the OpenAI-compatible provider must not claim vision")
+	if (&OpenAI{Model: "deepseek-chat"}).Vision() {
+		t.Error("an OpenAI-compatible model that is not a Flash model must not claim vision")
 	}
 }
