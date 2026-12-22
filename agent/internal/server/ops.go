@@ -46,6 +46,7 @@ var (
 		{"DEEPSEEK_API_KEY", "/agent"},
 		{"CLOUDFLARE_TUNNEL_TOKEN", "/cloudflared"},
 		{"CLOUDFLARE_API_TOKEN", "/cloudflare"},
+		{"HCLOUD_TOKEN", "/cloud"},
 		{"BORDO_CF_ACCESS_CLIENT_ID", "/access"},
 		{"BORDO_CF_ACCESS_CLIENT_SECRET", "/access"},
 	}

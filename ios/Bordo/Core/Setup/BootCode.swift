@@ -60,6 +60,7 @@ struct BootConfig: Equatable, CustomStringConvertible, CustomDebugStringConverti
     var llmProvider = ""
     var llmKey = ""
     var cloudflareAPIToken = ""
+    var hcloudToken = ""
     var cliVersion = ""
 
     var description: String { "BootConfig(<redacted>)" }
@@ -76,6 +77,7 @@ struct BootConfig: Equatable, CustomStringConvertible, CustomDebugStringConverti
         add("llm_provider", llmProvider)
         add("llm_key", llmKey)
         add("cloudflare_api_token", cloudflareAPIToken)
+        add("hcloud_token", hcloudToken)
         add("cli_version", cliVersion)
         return "{" + parts.joined(separator: ",") + "}"
     }

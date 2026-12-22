@@ -89,6 +89,7 @@ var fullBoot = boot.Config{
 	LLMProvider:        "deepseek",
 	LLMKey:             "sk-deepseek-SECRET2-0123456789",
 	CloudflareAPIToken: "cf-api-token-SECRET3-0123456789",
+	HCloudToken:        "hcloud-token-SECRET4-0123456789",
 }
 
 func TestBootHappyPath(t *testing.T) {
@@ -98,6 +99,9 @@ func TestBootHappyPath(t *testing.T) {
 	}
 	if v, _ := r.secret(t, "CLOUDFLARE_TUNNEL_TOKEN"); v != fullBoot.TunnelToken {
 		t.Error("tunnel token not stored")
+	}
+	if v, _ := r.secret(t, "HCLOUD_TOKEN"); v != fullBoot.HCloudToken {
+		t.Errorf("HCLOUD_TOKEN not stored: %q", v)
 	}
 	if v, _ := r.secret(t, "CLOUDFLARE_API_TOKEN"); v != fullBoot.CloudflareAPIToken {
 		t.Error("cloudflare api token not stored")

@@ -136,6 +136,12 @@ func runBoot(ctx context.Context, e bootEnv, cfgPath string) (err error) {
 			return err
 		}
 	}
+	if c.HCloudToken != "" {
+		logf("storing the Hetzner token for the agent")
+		if err = e.setSecret(e.deployDir, "HCLOUD_TOKEN", c.HCloudToken); err != nil {
+			return err
+		}
+	}
 	if c.LLMKey != "" && c.LLMProvider == boot.ProviderAnthropic {
 		logf("storing the Anthropic key")
 		if err = e.setSecret(e.deployDir, "ANTHROPIC_API_KEY", c.LLMKey); err != nil {
