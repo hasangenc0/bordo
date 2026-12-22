@@ -49,6 +49,7 @@ type Server struct {
 	releaseController *release.Controller
 	envSource         release.EnvSource // a project's secrets as its deployments' environment
 	githubHandler     *githubpkg.Handler
+	fleetGuards       *fleetGuards // rate limits and bad-token back-off for the node-facing /fleet routes
 	ghStore           *githubpkg.Store
 	settingsStore     *settings.Store
 	setupHandler      *setup.Handler
@@ -182,6 +183,7 @@ func New(cfg *config.Config, logger *slog.Logger, db *sql.DB) *Server {
 		settingsStore:     settingsStore,
 		setupHandler:      setupHdlr,
 		deviceFlow:        githubpkg.NewDeviceFlow(ghStore),
+		fleetGuards:       newFleetGuards(),
 	}
 	s.envSource = secrets.NewSQLiteStore(db, secretKey)
 	s.releaseController.SetEnvSource(s.envSource)
@@ -242,6 +244,7 @@ func (s *Server) StartController(ctx context.Context) {
 // registerMiddleware adds global middleware to the router.
 func (s *Server) registerMiddleware() {
 	s.router.Use(middleware.RequestID)
+	s.router.Use(rememberPeer) // before RealIP, which overwrites RemoteAddr from request headers
 	s.router.Use(middleware.RealIP)
 	s.router.Use(s.slogMiddleware())
 	s.router.Use(middleware.Recoverer)
@@ -306,12 +309,13 @@ func (s *Server) registerRoutes() {
 	// Node-join redeem (ADR-0006 Phase 1) — node-facing, no admin token. It is
 	// gated by the single-use join token in the body; the node agent calls it
 	// outbound during bootstrap.
-	s.router.Post("/fleet/redeem", s.handleFleetRedeem)
-	s.router.Post("/fleet/register", s.handleFleetRegister)
-	s.router.Get("/fleet/desired-state", s.handleFleetDesiredState)
+	// These four are reachable through the public tunnel, so each sits behind fleetGuards.
+	s.router.With(s.fleetGuards.guard(fleetJoin)).Post("/fleet/redeem", s.handleFleetRedeem)
+	s.router.With(s.fleetGuards.guard(fleetJoin)).Post("/fleet/register", s.handleFleetRegister)
+	s.router.With(s.fleetGuards.guard(fleetPoll)).Get("/fleet/desired-state", s.handleFleetDesiredState)
 	// The on-cluster reconciler reports back which releases it applied, closing
 	// the pull-model feedback loop (ADR-0006 Phase 2). Cluster-token gated.
-	s.router.Post("/fleet/status", s.handleFleetStatus)
+	s.router.With(s.fleetGuards.guard(fleetPoll)).Post("/fleet/status", s.handleFleetStatus)
 
 	// Versioned API — protected by bearer token when BORDO_AUTH_TOKEN is set.
 	s.router.Route("/v1", func(r chi.Router) {
