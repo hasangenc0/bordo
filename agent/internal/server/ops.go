@@ -246,6 +246,28 @@ func (o *ops) handleSecrets(w http.ResponseWriter, r *http.Request) {
 	secretFile := opsFirstNonEmpty(os.Getenv("BORDO_INFISICAL_SECRET_FILE"), opsDefaultSecretFile)
 	raw, ferr := os.ReadFile(secretFile)
 	secret := strings.TrimRight(string(raw), "\r\n")
+
+	// The built-in local store is the default for servers made from the app. Use it unless the
+	// operator chose Infisical (SECRETS_BACKEND=infisical) or only Infisical is set up.
+	infisicalReady := project != "" && clientID != "" && ferr == nil && secret != ""
+	if b := os.Getenv("SECRETS_BACKEND"); b == "local" || (b == "" && !infisicalReady) {
+		localStore, localKey := opsFirstNonEmpty(os.Getenv("BORDO_LOCAL_VAULT_STORE"), opsLocalStoreFile), opsFirstNonEmpty(os.Getenv("BORDO_LOCAL_VAULT_KEY"), opsLocalKeyFile)
+		if have, present, err := opsLocalNames(localStore, localKey); present {
+			out["backend"] = "local"
+			out["configured"] = true
+			if err != nil {
+				out["error"] = "The secrets stored on this server cannot be read (wrong key, or the file was changed or damaged)"
+				writeJSON(w, http.StatusOK, out)
+				return
+			}
+			out["checked"] = true
+			out["required"] = opsStatusList(opsRequiredSecrets, have)
+			out["optional"] = opsStatusList(opsOptionalSecrets, have)
+			writeJSON(w, http.StatusOK, out)
+			return
+		}
+	}
+	out["backend"] = "infisical"
 	if project == "" || clientID == "" || ferr != nil || secret == "" {
 		out["error"] = "Infisical is not set up on this server (run 'bordo secrets init' once; see docs/guides/secrets.md)"
 		writeJSON(w, http.StatusOK, out)

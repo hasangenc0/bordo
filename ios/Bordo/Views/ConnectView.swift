@@ -344,7 +344,11 @@ private struct ServicesSection: View {
         } header: {
             Text("Secrets & services")
         } footer: {
-            Text("Secrets live in Infisical and are read when a service starts. After you change one there, restart the service that uses it.")
+            if model.secrets?.isLocal == true {
+                Text("Secrets are stored encrypted on your server and read when a service starts.")
+            } else {
+                Text("Secrets live in Infisical and are read when a service starts. After you change one there, restart the service that uses it.")
+            }
         }
         .task { await model.load() }
         .confirmationDialog(confirm.map { "Restart \($0)?" } ?? "", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
@@ -361,7 +365,7 @@ private struct ServicesSection: View {
 
     @ViewBuilder private func secretsRows(_ s: OpsSecrets) -> some View {
         if !s.configured {
-            Label("The secret store is not configured on the server.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            Label("No secret store is set up on this server.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
         } else if let e = s.error {
             Label(e, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
         } else if s.missingRequired.isEmpty {
@@ -374,7 +378,7 @@ private struct ServicesSection: View {
         if !optionalPresent.isEmpty {
             Text("Also set: " + optionalPresent.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
         }
-        if let url = s.infisicalURL {
+        if !s.isLocal, let url = s.infisicalURL {
             Link(destination: url) { Label("Open Infisical to edit secrets", systemImage: "key") }
         }
     }
