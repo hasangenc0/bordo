@@ -16,6 +16,8 @@ const (
 	clearableBytes = 400
 	// charsPerToken is the rough text-to-token ratio used to size a transcript without a tokenizer.
 	charsPerToken = 3.5
+	// imageChars is what one picture counts for in the size estimate: about 1,600 tokens, whatever its bytes.
+	imageChars = 5600
 )
 
 // estimate is the approximate token count of a request.
@@ -32,7 +34,7 @@ func estimate(system string, tools []ToolDef, msgs []Message) int {
 }
 
 func size(m Message) int {
-	n := len(m.Text)
+	n := len(m.Text) + len(m.Images)*imageChars
 	for _, c := range m.ToolCalls {
 		b, _ := json.Marshal(c.Input)
 		n += len(c.Name) + len(b)

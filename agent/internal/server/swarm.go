@@ -285,7 +285,7 @@ func (s *Server) spawnChild(ctx context.Context, task, name, profile string) (*c
 
 	session := s.sessions.Create(id)
 	session.AddMessage("user", task)
-	history := s.history(rctx, id, session, task)
+	history := s.history(rctx, id, session, task, nil)
 	s.logger.Info("sub-agent started", "chat", id, "parent", parent.key, "name", name, "profile", profile, "depth", r.depth)
 	go s.runTurn(rctx, r, id, id, session, history, task)
 	go func() {

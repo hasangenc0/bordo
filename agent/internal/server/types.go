@@ -10,6 +10,8 @@ type ChatMessage struct {
 	// once the message is accepted, and ignores a repeat of an id it has already accepted, so the app
 	// can resend after a dropped connection without running the request twice.
 	ClientID string `json:"client_id,omitempty"`
+	// Images are pictures attached to the message (up to 4; see images.go for the limits).
+	Images []ChatImage `json:"images,omitempty"`
 }
 
 // WSFrame is an outbound WebSocket frame from the agent.

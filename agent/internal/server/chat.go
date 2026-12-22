@@ -31,6 +31,8 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
+	// A message with pictures is large, but bounded: a bigger frame closes the socket (see images.go).
+	conn.SetReadLimit(wsReadLimit)
 
 	// One run per chat. Without a chat id nothing persists, so the run is tied to this connection.
 	runKey := chatID
@@ -120,6 +122,31 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 			_ = sendFrame(WSFrame{Type: "ack", ClientID: req.ClientID}) // a resend of a message we already have
 			continue
 		}
+
+		// Pictures are checked before the message is accepted, so a refusal leaves nothing behind and
+		// the app can resend without them.
+		images, imgErr := decodeImages(req.Images)
+		req.Images = nil // the encoded copy is not needed again
+		if imgErr != nil {
+			_ = sendFrame(WSFrame{Type: "error", ClientID: req.ClientID, Content: imgErr.Error()})
+			continue
+		}
+		var imageRefs []chatstore.ImageRef
+		if len(images) > 0 {
+			s.refreshModelProvider()
+			if p, _ := s.newProvider(""); p != nil && !supportsVision(p) {
+				_ = sendFrame(WSFrame{Type: "error", ClientID: req.ClientID, Content: noVisionMessage})
+				continue
+			}
+			if chatID != "" && s.chats != nil {
+				var serr error
+				if imageRefs, serr = s.saveImages(chatID, images); serr != nil {
+					_ = sendFrame(WSFrame{Type: "error", ClientID: req.ClientID, Content: serr.Error()})
+					continue
+				}
+			}
+		}
+
 		r2, ctx, ok := s.runs.begin(runKey)
 		if !ok {
 			_ = sendFrame(WSFrame{Type: "error", Content: "The agent is still working on the previous message in this chat. Wait for it, or press stop."})
@@ -135,11 +162,14 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 
 		// Persist user message
 		if chatID != "" && s.chats != nil {
-			_ = s.chats.AppendMessage(r.Context(), chatID, "user", userContent)
+			_ = s.chats.AppendMessageImages(r.Context(), chatID, "user", userContent, imageRefs)
 			// Auto-title from first message
 			existing, _ := s.chats.GetMessages(r.Context(), chatID)
 			if len(existing) == 1 {
 				title := userContent
+				if title == "" {
+					title = "Picture"
+				}
 				if len([]rune(title)) > 40 {
 					title = string([]rune(title)[:40]) + "…"
 				}
@@ -160,7 +190,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 
 		// The stored history is authoritative: another connection may have run the previous turn,
 		// and this connection's in-memory session would not have its reply.
-		history := s.history(r.Context(), chatID, session, userContent)
+		history := s.history(r.Context(), chatID, session, userContent, images)
 
 		r2.attach(sub)
 		go s.runTurn(ctx, r2, chatID, runKey, session, history, userContent)
@@ -171,21 +201,26 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 // turn, the structured messages that produced the reply (tool calls and results included). Turns
 // stored before transcripts existed fall back to their plain text. After a compaction the messages
 // it covers are replaced by its summary.
-func (s *Server) history(ctx context.Context, chatID string, session *Session, userContent string) []harness.Message {
+func (s *Server) history(ctx context.Context, chatID string, session *Session, userContent string, images []harness.Image) []harness.Message {
 	if chatID != "" && s.chats != nil {
 		if turns, err := s.chats.GetTurns(ctx, chatID); err == nil {
 			summary, content, covers := splitCompaction(turns)
 			var out []harness.Message
+			refs := map[int][]chatstore.ImageRef{}
 			for _, t := range content[covers:] {
+				if t.Role == "user" && len(t.Images) > 0 {
+					refs[len(out)] = t.Images
+				}
 				out = append(out, turnMessages(t)...)
 			}
+			s.withHistoryImages(chatID, out, refs)
 			if summary != "" {
 				out = append([]harness.Message{harness.SummaryMessage(summary)}, out...)
 			}
 			return harness.Repair(out)
 		}
 	}
-	return harness.Repair(append(session.Transcript(), harness.Message{Role: "user", Text: userContent}))
+	return harness.Repair(append(session.Transcript(), harness.Message{Role: "user", Text: userContent, Images: images}))
 }
 
 // turnMessages is one stored message as the model's messages.

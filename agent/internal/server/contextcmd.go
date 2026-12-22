@@ -104,7 +104,7 @@ func (r ContextReport) Markdown() string {
 // runContext answers /context without calling the model.
 func (s *Server) runContext(ctx context.Context, r *run, chatID string, session *Session) {
 	defer s.runs.end(r)
-	rep := s.contextReport(s.history(ctx, chatID, session, ""))
+	rep := s.contextReport(s.history(ctx, chatID, session, "", nil))
 	r.emit(WSFrame{Type: "message", Role: "assistant", Content: rep.Markdown()})
 	r.mu.Lock()
 	r.persisted = true

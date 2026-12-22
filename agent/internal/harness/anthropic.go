@@ -3,6 +3,7 @@ package harness
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -68,6 +69,9 @@ func (a *Anthropic) Name() string { return "anthropic:" + a.Model }
 // NativeToolSearch reports that deferred tools are loaded by the API.
 func (a *Anthropic) NativeToolSearch() bool { return true }
 
+// Vision: Claude models take pictures.
+func (a *Anthropic) Vision() bool { return true }
+
 type antCache struct {
 	Type string `json:"type"`
 }
@@ -82,6 +86,14 @@ type antBlock struct {
 	Content      string    `json:"content,omitempty"`
 	IsError      bool      `json:"is_error,omitempty"`
 	CacheControl *antCache `json:"cache_control,omitempty"`
+	// Source is set on an image block.
+	Source *antImage `json:"source,omitempty"`
+}
+
+type antImage struct {
+	Type      string `json:"type"` // base64
+	MediaType string `json:"media_type"`
+	Data      string `json:"data"`
 }
 
 type antMessage struct {
@@ -162,6 +174,10 @@ func toAnthropic(msgs []Message) []antMessage {
 				c = "(no output)"
 			}
 			blocks = append(blocks, antBlock{Type: "tool_result", ToolUseID: r.ID, Content: c, IsError: r.IsError})
+		}
+		// Pictures go before the text, as Anthropic recommends.
+		for _, im := range m.Images {
+			blocks = append(blocks, antBlock{Type: "image", Source: &antImage{Type: "base64", MediaType: im.MediaType, Data: base64.StdEncoding.EncodeToString(im.Data)}})
 		}
 		if m.Text != "" {
 			blocks = append(blocks, antBlock{Type: "text", Text: m.Text})

@@ -13,7 +13,12 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-type Store struct{ db *sql.DB }
+type Store struct {
+	db *sql.DB
+	// imgDir holds the pictures attached to messages, one folder per chat. They live on disk, not in
+	// the database, so a screenshot does not bloat every query that reads messages.
+	imgDir string
+}
 
 type ChatSession struct {
 	ID        string    `json:"id"`
@@ -34,6 +39,8 @@ type ChatMessage struct {
 	// Usage is what the turn cost, as JSON: tokens in and out, model calls, tool calls, seconds. Only
 	// assistant messages written after usage was recorded have it.
 	Usage json.RawMessage `json:"usage,omitempty"`
+	// Images are the pictures the user attached to this message (see SaveImage).
+	Images []ImageRef `json:"images,omitempty"`
 }
 
 func Open(path string) (*Store, error) {
@@ -50,7 +57,7 @@ func Open(path string) (*Store, error) {
 	if err := migrate(db); err != nil {
 		return nil, err
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, imgDir: filepath.Join(filepath.Dir(path), "chat-images")}, nil
 }
 
 func migrate(db *sql.DB) error {
@@ -88,6 +95,15 @@ func migrate(db *sql.DB) error {
 			if _, err := db.Exec(`ALTER TABLE chat_messages ADD COLUMN ` + col.name + ` ` + col.def); err != nil {
 				return err
 			}
+		}
+	}
+	// images_json lists the pictures attached to a user message (the files are on disk, see SaveImage).
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('chat_messages') WHERE name = 'images_json'`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		if _, err := db.Exec(`ALTER TABLE chat_messages ADD COLUMN images_json TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
 		}
 	}
 	// parent_id links a sub-agent's chat to the chat that spawned it. Older databases get the column
@@ -208,13 +224,26 @@ func (s *Store) DeleteSession(ctx context.Context, id string) error {
 	_, err := s.db.ExecContext(ctx,
 		`WITH RECURSIVE tree(id) AS (SELECT ? UNION SELECT c.id FROM chat_sessions c JOIN tree t ON c.parent_id = t.id)
 		 DELETE FROM chat_sessions WHERE id IN (SELECT id FROM tree)`, id)
+	if err == nil {
+		s.removeImages(id)
+	}
 	return err
 }
 
 func (s *Store) AppendMessage(ctx context.Context, sessionID, role, content string) error {
+	return s.AppendMessageImages(ctx, sessionID, role, content, nil)
+}
+
+// AppendMessageImages is AppendMessage for a message that carries pictures saved with SaveImage.
+func (s *Store) AppendMessageImages(ctx context.Context, sessionID, role, content string, images []ImageRef) error {
+	imagesJSON := ""
+	if len(images) > 0 {
+		b, _ := json.Marshal(images)
+		imagesJSON = string(b)
+	}
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO chat_messages (session_id, role, content) VALUES (?, ?, ?)`,
-		sessionID, role, content)
+		`INSERT INTO chat_messages (session_id, role, content, images_json) VALUES (?, ?, ?, ?)`,
+		sessionID, role, content, imagesJSON)
 	if err != nil {
 		return err
 	}
@@ -251,6 +280,8 @@ type Turn struct {
 	// (compaction rows not counted).
 	Summary string
 	Covers  int
+	// Images are the pictures attached to a user message.
+	Images []ImageRef
 }
 
 // AppendCompaction records that the chat's first `covers` messages are, for the model, replaced by
@@ -265,7 +296,7 @@ func (s *Store) AppendCompaction(ctx context.Context, sessionID, note, summary s
 // GetTurns returns the chat's messages in order, with the model transcripts of assistant turns.
 func (s *Store) GetTurns(ctx context.Context, sessionID string) ([]Turn, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT role, content, turn_json, summary, covers FROM chat_messages WHERE session_id = ? ORDER BY id`, sessionID)
+		`SELECT role, content, turn_json, summary, covers, images_json FROM chat_messages WHERE session_id = ? ORDER BY id`, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -273,9 +304,11 @@ func (s *Store) GetTurns(ctx context.Context, sessionID string) ([]Turn, error) 
 	var out []Turn
 	for rows.Next() {
 		var t Turn
-		if err := rows.Scan(&t.Role, &t.Content, &t.TurnJSON, &t.Summary, &t.Covers); err != nil {
+		var images string
+		if err := rows.Scan(&t.Role, &t.Content, &t.TurnJSON, &t.Summary, &t.Covers, &images); err != nil {
 			return nil, err
 		}
+		t.Images = parseImageRefs(images)
 		out = append(out, t)
 	}
 	return out, rows.Err()
@@ -283,7 +316,7 @@ func (s *Store) GetTurns(ctx context.Context, sessionID string) ([]Turn, error) 
 
 func (s *Store) GetMessages(ctx context.Context, sessionID string) ([]ChatMessage, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, session_id, role, content, created_at, usage_json FROM chat_messages WHERE session_id = ? ORDER BY id`,
+		`SELECT id, session_id, role, content, created_at, usage_json, images_json FROM chat_messages WHERE session_id = ? ORDER BY id`,
 		sessionID)
 	if err != nil {
 		return nil, err
@@ -292,10 +325,11 @@ func (s *Store) GetMessages(ctx context.Context, sessionID string) ([]ChatMessag
 	var out []ChatMessage
 	for rows.Next() {
 		var m ChatMessage
-		var ca, usage string
-		if err := rows.Scan(&m.ID, &m.SessionID, &m.Role, &m.Content, &ca, &usage); err != nil {
+		var ca, usage, images string
+		if err := rows.Scan(&m.ID, &m.SessionID, &m.Role, &m.Content, &ca, &usage, &images); err != nil {
 			continue
 		}
+		m.Images = parseImageRefs(images)
 		if json.Valid([]byte(usage)) {
 			m.Usage = json.RawMessage(usage)
 		}
@@ -369,14 +403,15 @@ func (s *Store) Fork(ctx context.Context, srcID, newID string, n int) (*ChatSess
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO chat_messages (session_id, role, content, turn_json, usage_json, summary, covers, created_at)
-		 SELECT ?, role, content, turn_json, usage_json, summary, covers, created_at FROM chat_messages WHERE session_id = ? AND id < ? ORDER BY id`,
+		`INSERT INTO chat_messages (session_id, role, content, turn_json, usage_json, summary, covers, created_at, images_json)
+		 SELECT ?, role, content, turn_json, usage_json, summary, covers, created_at, images_json FROM chat_messages WHERE session_id = ? AND id < ? ORDER BY id`,
 		newID, srcID, cut); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	s.copyImages(srcID, newID) // the forked messages point at pictures; give the new chat its own copies
 	return s.GetSession(ctx, newID)
 }
 

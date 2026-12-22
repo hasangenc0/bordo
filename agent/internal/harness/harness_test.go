@@ -869,3 +869,19 @@ func TestOpenAIReportsPromptCacheHits(t *testing.T) {
 		}
 	}
 }
+
+func TestAnthropicSendsPicturesBeforeTheText(t *testing.T) {
+	out := toAnthropic([]Message{{Role: "user", Text: "what is this?", Images: []Image{{MediaType: "image/png", Data: []byte("abc")}}}})
+	b, _ := json.Marshal(out)
+	s := string(b)
+	i, x := strings.Index(s, `"type":"image"`), strings.Index(s, "what is this?")
+	if i < 0 || x < 0 || i > x || !strings.Contains(s, `"source":{"type":"base64","media_type":"image/png","data":"YWJj"}`) {
+		t.Fatalf("%s", s)
+	}
+	if !(&Anthropic{}).Vision() {
+		t.Error("Claude models can see pictures")
+	}
+	if _, ok := Provider(&OpenAI{}).(VisionProvider); ok {
+		t.Error("the OpenAI-compatible provider must not claim vision")
+	}
+}
