@@ -124,7 +124,7 @@ struct PrimaryButtonStyle: ButtonStyle {
             .font(.body.weight(.semibold))
             .foregroundStyle(enabled ? Color.white : Color.secondary)
             .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: 50)
-            .padding(.horizontal, fullWidth ? 0 : 20)
+            .padding(.horizontal, fullWidth ? 0 : 32)
             .background {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(enabled ? AnyShapeStyle(destructive ? AnyShapeStyle(Theme.dangerFill) : AnyShapeStyle(Theme.gradient))
