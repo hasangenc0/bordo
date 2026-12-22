@@ -67,3 +67,49 @@ jobs:
             gh release create "$TAG" dist/*.tar.gz dist/checksums.txt \
               --title "$TAG" --generate-notes
           fi
+
+  # Publishes bordo-release.json, the manifest a server's supervisor reads to update the whole stack
+  # from the phone. It pins each image by the digest Build & Push produced for the tagged commit.
+  manifest:
+    runs-on: ubuntu-latest
+    # Pre-releases (v1.0.0-rc1) are not valid manifest versions.
+    if: ${{ !contains(github.ref_name, '-') }}
+    needs: release
+    permissions:
+      contents: write
+      packages: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26"
+
+      - name: Build and check bordo-release.json
+        env:
+          TAG_INPUT: ${{ github.event.inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG="${TAG_INPUT:-$GITHUB_REF_NAME}"
+          SHA="$(git rev-parse HEAD)"
+          # Waits for Build & Push (same commit) to finish pushing the images.
+          .github/scripts/release-manifest.sh "$TAG" "$SHA" > bordo-release.json
+          cat bordo-release.json
+          # The supervisor parses it with this exact code and rejects anything it dislikes.
+          cd agent && go run ./cmd/bordo-release-check ../bordo-release.json
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_INPUT: ${{ github.event.inputs.tag }}
+        run: gh release upload "${TAG_INPUT:-$GITHUB_REF_NAME}" bordo-release.json --clobber

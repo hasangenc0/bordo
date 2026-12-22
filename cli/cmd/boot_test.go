@@ -110,7 +110,7 @@ func TestBootHappyPath(t *testing.T) {
 		t.Error("deepseek provider must not store an Anthropic key")
 	}
 	c := r.conf(t)
-	if c["COMPOSE_PROFILES"] != "cloudflare" || c["BORDO_PAIR_BOOTSTRAP_HASH"] != fullBoot.PairHash || c["SECRETS_BACKEND"] != "local" {
+	if c["COMPOSE_PROFILES"] != "cloudflare,supervisor" || c["BORDO_PAIR_BOOTSTRAP_HASH"] != fullBoot.PairHash || c["SECRETS_BACKEND"] != "local" {
 		t.Errorf("conf: %v", c)
 	}
 	if c["BORDO_PUBLIC_HOSTNAME"] != "agent.example.com" {
@@ -166,8 +166,8 @@ func TestBootOptionalFieldsAbsent(t *testing.T) {
 		}
 	}
 	c := r.conf(t)
-	if _, ok := c["COMPOSE_PROFILES"]; ok {
-		t.Error("cloudflare profile enabled without a tunnel")
+	if c["COMPOSE_PROFILES"] != "supervisor" {
+		t.Errorf("COMPOSE_PROFILES = %q, want only the supervisor without a tunnel", c["COMPOSE_PROFILES"])
 	}
 	if _, ok := c["BORDO_PAIR_BOOTSTRAP_HASH"]; ok {
 		t.Error("pair hash written without one")

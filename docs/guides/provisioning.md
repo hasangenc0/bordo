@@ -75,7 +75,7 @@ Order of events:
 2. The server is created. The tunnel's connector token goes into its boot data.
 3. On first boot `bordo boot` reads the token from `/etc/bordo/boot.json` (root only, mode 0600),
    stores it in the stack's secret store as `CLOUDFLARE_TUNNEL_TOKEN`, deletes the file, and the
-   stack starts with the compose `cloudflare` profile (`COMPOSE_PROFILES=cloudflare` in `bordo.conf`).
+   stack starts with the compose `cloudflare` profile (`COMPOSE_PROFILES=cloudflare,supervisor` in `bordo.conf`; the supervisor lets the phone update the stack).
 4. When the agent answers at `https://agent.example.com/healthz`, the command prints the pairing
    code and a `bordo://pair?host=...&code=...` link (the code is also printed right after the server
    is created, because it exists nowhere else).
