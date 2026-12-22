@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -164,7 +165,7 @@ func (h *Handler) QueryTrace(w http.ResponseWriter, r *http.Request) {
 func notConfigured(kind string) map[string]string {
 	return map[string]string{
 		"status":  "backends_not_configured",
-		"message": fmt.Sprintf("Set vm_url/loki_url/tempo_url on your regions, or BORDO_VM_URL/BORDO_LOKI_URL/BORDO_TEMPO_URL env vars to enable %s queries", kind),
+		"message": fmt.Sprintf("%s are not switched on for this server yet. Nothing is wrong: no metrics or log store has been set up here.", capitalize(kind)),
 	}
 }
 
@@ -182,4 +183,12 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// capitalize upper-cases the first letter of a short label such as "metrics".
+func capitalize(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
