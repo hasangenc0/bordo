@@ -23,7 +23,8 @@ final class ChatViewModel: ObservableObject {
     private var reconnect: Task<Void, Never>?
     private var epoch = 0
     private var seq = 0
-    private var queued: [String] = []
+    private struct Outgoing { let text: String; let images: [ImageUpload] }
+    private var queued: [Outgoing] = []
     private var outbox = Outbox()
 
     /// What the agent is doing right now ("Reading Dockerfile"), for the thinking indicator.
@@ -72,9 +73,10 @@ final class ChatViewModel: ObservableObject {
         connect(id, epoch: epoch)
     }
 
-    func send(_ text: String) async {
+    func send(_ text: String, images: [ImageUpload] = []) async {
         let t = text.trimmed
-        guard !t.isEmpty, !busy else { return }
+        guard !t.isEmpty || !images.isEmpty, !busy else { return }
+        let out = Outgoing(text: t, images: images)
         if chatID == nil {
             // A brand-new conversation gets its chat (and socket) on the first message.
             guard let s = try? await client.createChat() else {
@@ -82,11 +84,11 @@ final class ChatViewModel: ObservableObject {
                 return
             }
             chatID = s.id
-            queued.append(t)
+            queued.append(out)
             connect(s.id, epoch: epoch)
             return
         }
-        if let socket, connected { transmit(t, on: socket) } else { queued.append(t) }
+        if let socket, connected { transmit(out, on: socket) } else { queued.append(out) }
     }
 
     /// Which of the chat's user messages (0-based) this is. The agent stores only user messages and
@@ -100,13 +102,38 @@ final class ChatViewModel: ObservableObject {
     /// did after it are dropped, on the agent and here, and the text is sent again.
     func resend(from id: String, text: String) async {
         let t = text.trimmed
-        guard !t.isEmpty, !busy, let chat = chatID, let n = userIndex(of: id) else { return }
+        let original = messages.first { $0.id == id }
+        guard !t.isEmpty || !(original?.images.isEmpty ?? true), !busy, let chat = chatID, let n = userIndex(of: id) else { return }
+        // The pictures go with the message: read them back before the old copy is dropped.
+        let pictures = await uploads(of: original?.images ?? [], chat: chat)
         do { try await client.truncateChat(chat, userIndex: n) } catch {
             messages.append(ChatMessage(id: nextID("e"), role: .assistant, content: "Couldn't \(t == messages.first { $0.id == id }?.content ? "retry" : "edit") that message: \(error.localizedDescription)", isError: true))
             return
         }
         if let i = messages.firstIndex(where: { $0.id == id }) { messages.removeSubrange(i...) }
-        await send(t)
+        await send(t, images: pictures)
+    }
+
+    private static let imageCache = NSCache<NSString, NSData>()
+
+    /// The bytes of a picture stored with this chat, cached so scrolling does not fetch it again.
+    func imageData(_ name: String) async -> Data? {
+        guard let chat = chatID else { return nil }
+        let key = "\(chat)/\(name)" as NSString
+        if let hit = Self.imageCache.object(forKey: key) { return hit as Data }
+        guard let d = try? await client.chatImage(chat: chat, name: name) else { return nil }
+        Self.imageCache.setObject(d as NSData, forKey: key)
+        return d
+    }
+
+    /// The pictures of a message as uploads, fetching any that only exist on the agent.
+    private func uploads(of images: [MessageImage], chat: String) async -> [ImageUpload] {
+        var out: [ImageUpload] = []
+        for im in images {
+            if let d = im.data { out.append(ImageUpload(data: d, mediaType: im.mediaType)); continue }
+            if let n = im.name, let d = try? await client.chatImage(chat: chat, name: n) { out.append(ImageUpload(data: d, mediaType: im.mediaType)) }
+        }
+        return out
     }
 
     /// A new chat with the conversation as it was before this message. The original is untouched.
@@ -124,12 +151,14 @@ final class ChatViewModel: ObservableObject {
         Task { try? await socket.sendStop() }
     }
 
-    private func transmit(_ text: String, on socket: ChatSocket) {
+    private func transmit(_ out: Outgoing, on socket: ChatSocket) {
         busy = true
         liveUsage = nil
         turnStart = Date()
-        let entry = outbox.add(text)
-        messages.append(ChatMessage(id: nextID("local"), role: .user, content: text, isLocal: true, delivery: .sending, clientID: entry.clientID))
+        let entry = outbox.add(out.text, images: out.images)
+        var msg = ChatMessage(id: nextID("local"), role: .user, content: out.text, isLocal: true, delivery: .sending, clientID: entry.clientID)
+        msg.images = out.images.map { MessageImage(id: $0.id, mediaType: $0.mediaType, data: $0.data) }
+        messages.append(msg)
         deliver(entry, on: socket)
     }
 
@@ -137,7 +166,7 @@ final class ChatViewModel: ObservableObject {
     /// when the app reconnects, and the agent ignores it if it already has it.
     private func deliver(_ entry: Outbox.Entry, on socket: ChatSocket) {
         Task {
-            do { try await socket.send(entry.text, clientID: entry.clientID) } catch {
+            do { try await socket.send(entry.text, clientID: entry.clientID, images: entry.images) } catch {
                 self.setDelivery(.failed, for: entry.clientID)
             }
         }
@@ -192,7 +221,7 @@ final class ChatViewModel: ObservableObject {
     private func flushQueue(on s: ChatSocket) {
         let q = queued
         queued = []
-        for t in q { transmit(t, on: s) }
+        for o in q { transmit(o, on: s) }
     }
 
     private func scheduleReconnect(_ id: String, epoch e: Int) {
@@ -209,9 +238,14 @@ final class ChatViewModel: ObservableObject {
         case .history:
             let past = f.json["messages"].array.enumerated().compactMap { i, m -> ChatMessage? in
                 let role: ChatMessage.Role = m["role"].str == "user" ? .user : .assistant
-                guard !m["content"].str.isEmpty else { return nil }
+                let pictures = m["images"].array.compactMap { im -> MessageImage? in
+                    let name = im["name"].str
+                    return name.isEmpty ? nil : MessageImage(id: name, mediaType: im["media_type"].string ?? "image/jpeg", name: name)
+                }
+                guard !m["content"].str.isEmpty || !pictures.isEmpty else { return nil }
                 var msg = ChatMessage(id: "history-\(i)", role: role, content: m["content"].str)
                 msg.usage = TurnUsage(json: m["usage"])
+                msg.images = pictures
                 return msg
             }
             // A message whose acknowledgement was lost may already be in the stored chat.
@@ -229,6 +263,10 @@ final class ChatViewModel: ObservableObject {
             messages.append(ChatMessage(id: nextID("a"), role: .assistant, content: f.content))
         case .error:
             busy = false
+            // The agent refused a message outright (a picture it cannot take): it will not be sent
+            // again, so drop it from the list and say why.
+            let refused = f.json["client_id"].str
+            if !refused.isEmpty, outbox.reject(refused) { messages.removeAll { $0.clientID == refused } }
             messages.append(ChatMessage(id: nextID("e"), role: .assistant, content: f.content.nonEmpty ?? "Something went wrong", isError: true))
         case .tool_call:
             if f.toolName == "show_ui" { return } // the card itself arrives as a message

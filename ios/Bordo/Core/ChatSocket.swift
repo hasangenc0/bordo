@@ -58,8 +58,12 @@ final class ChatSocket: @unchecked Sendable {
         t.resume()
     }
 
-    func send(_ text: String, clientID: String) async throws {
-        let payload: JSON = ["type": "message", "content": .string(text), "client_id": .string(clientID)]
+    func send(_ text: String, clientID: String, images: [ImageUpload] = []) async throws {
+        var payload: JSON = ["type": "message", "content": .string(text), "client_id": .string(clientID)]
+        if !images.isEmpty, case .object(var o) = payload {
+            o["images"] = .array(images.map(\.json))
+            payload = .object(o)
+        }
         let data = try JSONEncoder().encode(payload)
         try await task.send(.string(String(decoding: data, as: UTF8.self)))
     }

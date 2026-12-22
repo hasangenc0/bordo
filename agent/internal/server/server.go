@@ -194,6 +194,7 @@ func Run(ctx context.Context, cfg Config) error {
 	s.router.Post("/chats", s.handleCreateChat)
 	s.router.Get("/chats/{id}", s.handleGetChat)
 	s.router.Delete("/chats/{id}", s.handleDeleteChat)
+	s.router.Get("/chats/{id}/images/{name}", s.handleChatImage)
 	s.router.Put("/chats/{id}/title", s.handleUpdateChatTitle)
 	s.router.Post("/chats/{id}/truncate", s.handleTruncateChat)
 	s.router.Post("/chats/{id}/fork", s.handleForkChat)

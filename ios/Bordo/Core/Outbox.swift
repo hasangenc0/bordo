@@ -6,14 +6,15 @@ struct Outbox: Equatable {
     struct Entry: Equatable {
         let clientID: String
         let text: String
+        var images: [ImageUpload] = []
     }
 
     private(set) var entries: [Entry] = []
 
     var isEmpty: Bool { entries.isEmpty }
 
-    mutating func add(_ text: String, id: String = UUID().uuidString) -> Entry {
-        let e = Entry(clientID: id, text: text)
+    mutating func add(_ text: String, images: [ImageUpload] = [], id: String = UUID().uuidString) -> Entry {
+        let e = Entry(clientID: id, text: text, images: images)
         entries.append(e)
         return e
     }
@@ -33,6 +34,11 @@ struct Outbox: Equatable {
         entries.removeAll { $0.clientID == e.clientID }
         return [e.clientID]
     }
+
+    /// The agent refused the message (for example a picture it cannot take), so it will not be sent
+    /// again. Returns false for an id we are not waiting on.
+    @discardableResult
+    mutating func reject(_ id: String) -> Bool { ack(id) }
 
     mutating func removeAll() { entries = [] }
 }

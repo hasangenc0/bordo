@@ -103,6 +103,13 @@ final class AgentClient: @unchecked Sendable {
         return json
     }
 
+    /// A picture attached to a message in a stored chat.
+    func chatImage(chat: String, name: String) async throws -> Data {
+        let (data, resp) = try await session.data(for: request("/chats/\(chat)/images/\(name)"))
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw AgentError(status: (resp as? HTTPURLResponse)?.statusCode ?? 0, message: "The picture is no longer on the server.") }
+        return data
+    }
+
     // MARK: Chats
 
     func listChats() async throws -> [ChatSession] {

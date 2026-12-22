@@ -109,7 +109,7 @@ func (s *Server) startScheduled(task schedule.Task) (string, error) {
 	r.scheduled, r.readOnly = task.Name, !task.Writes
 	session := s.sessions.Create(chatID)
 	session.AddMessage("user", prompt)
-	history := s.history(ctx, chatID, session, prompt)
+	history := s.history(ctx, chatID, session, prompt, nil)
 	st.store.Started(task.ID, chatID, time.Now())
 	s.logger.Info("scheduled run", "task", task.Name, "chat", chatID, "writes", task.Writes)
 

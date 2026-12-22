@@ -15,6 +15,28 @@ key the agent uses the DeepSeek (or other OpenAI-compatible) endpoint from `bord
 `BORDO_LLM_PROVIDER=openai` forces that even when both are set. DeepSeek's reasoning output is passed
 back on tool turns, as its API requires.
 
+## Attach pictures
+
+In the app, tap **+** next to the message box to attach up to four pictures (a screenshot of a bug, an
+error message, a design). The app shrinks each one to at most 1568 pixels on its longest side and
+re-encodes it as JPEG before sending, so a photo is typically a few hundred kilobytes. Ask about it in the
+same message ("what is wrong with this screen?"); a picture on its own works too.
+
+- **Needs a model that can see.** Pictures work with an Anthropic (Claude) key. With the DeepSeek or
+  another OpenAI-compatible endpoint the agent refuses the message and says why; nothing is stored, so
+  you can resend it without the picture.
+- **Limits** (checked by the agent, whatever the client sends): at most 4 pictures per message, 5 MB each
+  and 12 MB together after decoding; PNG, JPEG, GIF or WebP only, confirmed from the file's own bytes,
+  not the claimed type. Bigger or different files are refused with a plain message.
+- **Where they are kept.** The files live under the agent's data folder (`chat-images/<chat>/`), not in
+  the chat database, and are deleted with the chat. A forked chat gets its own copies. They are served to
+  the app only with your agent token. Pictures are never written to the agent's logs.
+- **What the model sees on later turns.** To keep a long chat affordable (a picture costs about 1,600
+  tokens each time the conversation is replayed), the model keeps seeing the pictures of your two most
+  recent messages that had any. Older ones become a one-line note ("the user attached a picture here
+  earlier"); the app still shows them, and you can attach one again to ask about it afresh.
+- The web console does not attach pictures yet.
+
 ## What it can do
 
 | Capability | Tools |

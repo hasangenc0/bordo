@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 struct ChatTab: View {
@@ -186,6 +187,7 @@ struct ChatView: View {
                     }
                     .padding(.horizontal, 16).padding(.vertical, 12)
                     .environment(\.genUISend) { text in Task { await vm.send(text) } }
+                    .environment(\.chatImageLoader) { name in await vm.imageData(name) }
                     .animation(.snappy(duration: 0.25), value: vm.messages.count)
                     .animation(.snappy(duration: 0.2), value: vm.busy)
                 }
@@ -224,13 +226,13 @@ struct ChatView: View {
                 .padding(.horizontal, 20).padding(.vertical, 8)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            Composer(busy: vm.busy, commands: vm.commands, prefill: $prefill, onStop: { vm.stop() }) { text in
+            Composer(busy: vm.busy, commands: vm.commands, canAttach: editing == nil, prefill: $prefill, onStop: { vm.stop() }) { text, images in
                 scrollRequest += 1
                 if let id = editing {
                     editing = nil
                     Task { await vm.resend(from: id, text: text) }
                 } else {
-                    Task { await vm.send(text) }
+                    Task { await vm.send(text, images: images) }
                 }
             }
         }
@@ -400,11 +402,17 @@ extension ThinkingIndicator {
 struct Composer: View {
     let busy: Bool
     var commands: [SlashCommand] = []
+    /// False while editing an earlier message: pictures cannot be added to one that was already sent.
+    var canAttach = true
     @Binding var prefill: String?
     var onStop: (() -> Void)? = nil
-    let onSend: (String) -> Void
+    let onSend: (String, [ImageUpload]) -> Void
     @State private var draft = ""
     @State private var focusTick = 0
+    @State private var attachments: [ImageUpload] = []
+    @State private var picked: [PhotosPickerItem] = []
+    @State private var preparing = 0
+    @State private var attachError: String?
 
     private func applyPrefill() {
         guard let text = prefill else { return }
@@ -413,7 +421,22 @@ struct Composer: View {
         prefill = nil
     }
 
-    private var canSend: Bool { !draft.trimmed.isEmpty && !busy }
+    private var canSend: Bool { (!draft.trimmed.isEmpty || !attachments.isEmpty) && !busy && preparing == 0 }
+
+    /// Read, shrink and add the pictures the person chose. One that cannot be read is skipped with a message.
+    private func addPicked(_ items: [PhotosPickerItem]) async {
+        picked = []
+        var failed = false
+        for item in items {
+            guard attachments.count + preparing < ImageAttachments.maxCount else { attachError = "You can attach up to \(ImageAttachments.maxCount) pictures."; break }
+            preparing += 1
+            let raw = try? await item.loadTransferable(type: Data.self)
+            let up = await Task.detached(priority: .userInitiated) { raw.flatMap(ImageAttachments.prepare) }.value
+            preparing -= 1
+            if let up { attachments.append(up) } else { failed = true }
+        }
+        if failed { attachError = "One of the pictures could not be read or is too large." }
+    }
     private var suggestions: [SlashCommand] { SlashCommands.matching(draft, in: commands) }
 
     var body: some View {
@@ -424,15 +447,65 @@ struct Composer: View {
                     focusTick += 1
                 }
             }
+            if !attachments.isEmpty || preparing > 0 || attachError != nil { attachmentStrip }
             bar
         }
         .animation(.snappy(duration: 0.18), value: suggestions.isEmpty)
+        .animation(.snappy(duration: 0.18), value: attachments.count)
+        .onChange(of: picked) { _, items in if !items.isEmpty { Task { await addPicked(items) } } }
+    }
+
+    /// The pictures waiting to be sent, each with a remove button, above the text field.
+    private var attachmentStrip: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(attachments) { a in
+                        ZStack(alignment: .topTrailing) {
+                            ThumbnailView(data: a.data)
+                                .frame(width: 64, height: 64)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .accessibilityLabel("Attached picture")
+                            Button { attachments.removeAll { $0.id == a.id } } label: {
+                                Image(systemName: "xmark.circle.fill").font(.system(size: 20))
+                                    .foregroundStyle(.white, Color.black.opacity(0.65))
+                            }
+                            .offset(x: 6, y: -6)
+                            .accessibilityLabel("Remove picture")
+                        }
+                        .padding(.top, 6).padding(.trailing, 6)
+                    }
+                    if preparing > 0 {
+                        ProgressView().frame(width: 64, height: 64)
+                            .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .accessibilityLabel("Preparing picture")
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            if let attachError {
+                Text(attachError).font(.caption).foregroundStyle(Theme.danger).padding(.horizontal, 16)
+                    .onTapGesture { self.attachError = nil }
+            }
+        }
+        .padding(.top, 6)
+        .background(Color(.systemBackground))
     }
 
     private var bar: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        HStack(alignment: .bottom, spacing: 4) {
+            if canAttach {
+                PhotosPicker(selection: $picked, maxSelectionCount: max(1, ImageAttachments.maxCount - attachments.count), matching: .images) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.accent)
+                        .frame(width: Theme.minTap, height: Theme.minTap).contentShape(Rectangle())
+                }
+                .disabled(attachments.count >= ImageAttachments.maxCount)
+                .accessibilityLabel("Attach pictures")
+                .padding(.leading, 2)
+            }
             GrowingTextView(text: $draft, placeholder: "Ask Bordo…", focusTick: focusTick)
-                .padding(.leading, 16)
+                .padding(.leading, canAttach ? 0 : 16)
             if busy, let onStop {
                 Button {
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -448,10 +521,12 @@ struct Composer: View {
                 .padding(.trailing, 2).padding(.bottom, 0)
             } else {
                 Button {
-                    let t = draft
+                    let t = draft, a = attachments
                     draft = ""
+                    attachments = []
+                    attachError = nil
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    onSend(t)
+                    onSend(t, a)
                 } label: {
                     Image(systemName: busy ? "ellipsis" : "arrow.up")
                         .font(.system(size: 15, weight: .bold)).foregroundStyle(canSend ? Color.white : Color.secondary)
@@ -502,10 +577,17 @@ struct MessageRow: View, Equatable {
             VStack(alignment: .trailing, spacing: 3) {
             HStack {
                 Spacer(minLength: 48)
-                Text(message.content)
-                    .padding(.horizontal, 14).padding(.vertical, 9)
-                    .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .foregroundStyle(.white)
+                VStack(alignment: .trailing, spacing: 6) {
+                    if !message.images.isEmpty {
+                        MessagePictures(images: message.images)
+                    }
+                    if !message.content.isEmpty {
+                        Text(message.content)
+                            .padding(.horizontal, 14).padding(.vertical, 9)
+                            .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .foregroundStyle(.white)
+                    }
+                }
                     .contextMenu {
                         Button { copy(message.content) } label: { Label("Copy", systemImage: "doc.on.doc") }
                         if let actions, canAct {

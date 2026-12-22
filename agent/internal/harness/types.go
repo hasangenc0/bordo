@@ -15,6 +15,10 @@ type Message struct {
 	Text        string       `json:"text,omitempty"`
 	ToolCalls   []ToolCall   `json:"tool_calls,omitempty"`
 	ToolResults []ToolResult `json:"tool_results,omitempty"`
+	// Images are pictures the user attached to this message. They are never part of the stored
+	// transcript (json:"-"): the chat store keeps the files, and the server loads them back for the
+	// few most recent messages that carry them.
+	Images []Image `json:"-"`
 
 	// Reasoning is the model's chain of thought as an OpenAI-compatible API returns it
 	// (DeepSeek's reasoning_content). DeepSeek rejects a request that has tools but omits it from
@@ -26,6 +30,19 @@ type Message struct {
 	// the conversation before them is unchanged, so they are removed (see StripThinking) before a
 	// transcript is stored or edited.
 	Raw []json.RawMessage `json:"raw,omitempty"`
+}
+
+// Image is one picture attached to a user message. MediaType is image/png, image/jpeg, image/gif or
+// image/webp, already checked against the bytes.
+type Image struct {
+	MediaType string
+	Data      []byte
+}
+
+// VisionProvider is implemented by providers whose model can look at pictures. A provider without it
+// is never sent an image: the server tells the user instead.
+type VisionProvider interface {
+	Vision() bool
 }
 
 // ToolCall is the model asking for a tool.

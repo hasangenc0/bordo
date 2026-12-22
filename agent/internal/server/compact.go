@@ -208,5 +208,5 @@ func (s *Server) maybeAutoCompact(ctx context.Context, r *run, chatID, runKey st
 	}
 	s.logger.Info("auto compacted", "chat", chatID, "before", res.Before, "after", res.After, "messages", res.Summarised)
 	r.emit(WSFrame{Type: "message", Role: "assistant", Content: res.note() + " (The chat was getting long, which makes answers less reliable.)"})
-	return s.history(ctx, chatID, session, userContent)
+	return s.history(ctx, chatID, session, userContent, nil)
 }

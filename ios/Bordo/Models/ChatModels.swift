@@ -13,6 +13,15 @@ struct ToolActivity: Equatable {
     var pages: Int = 0
 }
 
+/// A picture on a message: the bytes when we have them (just sent, or already fetched), or the name to
+/// fetch from the agent (a message loaded from the chat history).
+struct MessageImage: Equatable, Identifiable {
+    let id: String
+    var mediaType = "image/jpeg"
+    var data: Data?
+    var name: String?
+}
+
 struct ChatMessage: Identifiable, Equatable {
     enum Role { case user, assistant }
     let id: String
@@ -29,6 +38,8 @@ struct ChatMessage: Identifiable, Equatable {
     enum Delivery { case sending, delivered, failed }
     var delivery: Delivery = .delivered
     var clientID: String?
+    /// Pictures the user attached (user messages only).
+    var images: [MessageImage] = []
 }
 
 struct ActionEvent: Identifiable, Equatable {
