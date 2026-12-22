@@ -8,7 +8,10 @@ First launch walks you through it, and "Set up a new server" on the Servers scre
 to Cloudflare (OAuth, so the app never sees your password), pick a domain, paste a Hetzner project token and an LLM
 key. The app creates the Cloudflare tunnel and DNS record, creates the Hetzner server with a small cloud-config
 (`deploy/boot`) that installs Bordo, and pairs the phone with a one-time code over the tunnel. Removing a server
-from its settings deletes the server, firewall, tunnel and DNS record again. See `docs/guides/getting-started.md`.
+from its settings deletes the server, firewall, tunnel and DNS record again, plus any machines the agent added for
+apps (found by the Hetzner labels `managed-by=bordo-app` and `bordo-parent=<this server>`, servers first, then firewalls).
+The Hetzner step has a switch, on by default, that puts your Hetzner token in the server's boot data so the agent can
+add those machines (you approve each one); off omits it. The choice is saved in the resumable setup state. See `docs/guides/getting-started.md`.
 
 ## How it connects (SSH servers)
 

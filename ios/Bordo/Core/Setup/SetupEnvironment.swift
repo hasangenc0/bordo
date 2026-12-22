@@ -106,8 +106,11 @@ struct SetupCleaner {
     var progress: (SetupProgress) -> Void = { _ in }
 
     func run(_ state: SetupState) async throws {
+        // 0. Machines the agent added for apps (before the parent, so nothing is orphaned)
+        try await removeAddedMachines(parent: state.serverName)
+
         // 1. Server
-        progress(SetupProgress(label: "Deleting the server", fraction: 0.1))
+        progress(SetupProgress(label: "Deleting the server", fraction: 0.25))
         var serverID = state.serverID
         if serverID == nil, let s = try await hetzner.findServer(name: state.serverName),
            s.labels[HetznerClient.managedByKey] == HetznerClient.managedByValue {
@@ -116,25 +119,16 @@ struct SetupCleaner {
         if let id = serverID { try await hetzner.deleteServer(id: id) }
 
         // 2. Firewall (it stays "in use" until the server is really gone)
-        progress(SetupProgress(label: "Deleting the firewall", fraction: 0.35))
+        progress(SetupProgress(label: "Deleting the firewall", fraction: 0.4))
         var fwID = state.firewallID
         if fwID == nil, let fw = try await hetzner.findFirewall(name: state.firewallName),
            fw.labels[HetznerClient.managedByKey] == HetznerClient.managedByValue {
             fwID = fw.id
         }
-        if let id = fwID {
-            var attempt = 0
-            while true {
-                do { try await hetzner.deleteFirewall(id: id); break } catch let e as HetznerError where e.isTransient {
-                    attempt += 1
-                    if attempt >= env.timing.firewallDeleteAttempts { throw e }
-                    try await env.sleep(env.timing.firewallDeleteInterval)
-                }
-            }
-        }
+        if let id = fwID { try await deleteFirewallWhenFree(id) }
 
         // 3. Tunnel and its DNS record
-        progress(SetupProgress(label: "Removing the Cloudflare address", fraction: 0.65))
+        progress(SetupProgress(label: "Removing the Cloudflare address", fraction: 0.7))
         var tunnelID = state.tunnelID
         if tunnelID == nil { tunnelID = try await cloudflare.findTunnel(accountID: state.accountID, name: state.serverName)?.id }
         if let id = tunnelID {
@@ -142,8 +136,44 @@ struct SetupCleaner {
         }
 
         // 4. The agent's Cloudflare token (needs the sensitive scope; a miss here is not fatal)
-        progress(SetupProgress(label: "Revoking access", fraction: 0.85))
+        progress(SetupProgress(label: "Revoking access", fraction: 0.88))
         if let id = state.agentTokenID { try? await cloudflare.deleteUserToken(id: id) }
+    }
+
+    /// Retries while Hetzner still reports the firewall attached to a server being deleted.
+    private func deleteFirewallWhenFree(_ id: Int64) async throws {
+        var attempt = 0
+        while true {
+            do { try await hetzner.deleteFirewall(id: id); return } catch let e as HetznerError where e.isTransient {
+                attempt += 1
+                if attempt >= env.timing.firewallDeleteAttempts { throw e }
+                try await env.sleep(env.timing.firewallDeleteInterval)
+            }
+        }
+    }
+
+    /// Deletes every server, then every firewall, that carries both `managed-by=bordo-app` and
+    /// `bordo-parent=<parent>`. Looked up by label every time, so it is idempotent and picks up where
+    /// a killed run stopped. Anything missing either label is never touched.
+    func removeAddedMachines(parent: String) async throws {
+        progress(SetupProgress(label: "Removing machines added for your apps", fraction: 0.05))
+        let selector = HetznerClient.childSelector(parent: parent)
+        let servers = try await hetzner.listServers(labelSelector: selector).filter { HetznerClient.isChild($0.labels, of: parent) }
+        for s in servers { try await hetzner.deleteServer(id: s.id) }
+
+        // Hetzner refuses to delete a firewall that is still attached, so wait for the servers to go.
+        if !servers.isEmpty {
+            var attempt = 0
+            while !(try await hetzner.listServers(labelSelector: selector)).filter({ HetznerClient.isChild($0.labels, of: parent) }).isEmpty {
+                attempt += 1
+                if attempt >= env.timing.firewallDeleteAttempts { throw HetznerError.inUse }
+                try await env.sleep(env.timing.firewallDeleteInterval)
+            }
+        }
+
+        progress(SetupProgress(label: "Removing the firewalls of those machines", fraction: 0.15))
+        let firewalls = try await hetzner.listFirewalls(labelSelector: selector).filter { HetznerClient.isChild($0.labels, of: parent) }
+        for f in firewalls { try await deleteFirewallWhenFree(f.id) }
     }
 
     /// Forget everything local about this setup.

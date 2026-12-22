@@ -183,7 +183,7 @@ func TestDescribeRedacts(t *testing.T) {
 			t.Fatalf("dry-run view leaks a secret")
 		}
 	}
-	if strings.Count(out, Redacted) != 3 || !strings.Contains(out, "agent.example.com") || !strings.Contains(out, "get.docker.com") {
+	if strings.Count(out, Redacted) != 4 || !strings.Contains(out, "agent.example.com") || !strings.Contains(out, "get.docker.com") {
 		t.Fatalf("unexpected view:\n%s", out)
 	}
 }

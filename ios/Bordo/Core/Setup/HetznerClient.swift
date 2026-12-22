@@ -77,6 +77,8 @@ struct HetznerClient: Sendable {
     static let fallbackLocations = ["fsn1", "nbg1", "hel1"]
     static let managedByKey = "managed-by"
     static let managedByValue = "bordo-app"
+    /// Set by the agent on machines it adds for apps; the value is the parent server's label.
+    static let parentKey = "bordo-parent"
     static let ownerKey = "bordo-owner"
     static let ownerValue = "app"
     static let maxLabelValue = 63
@@ -158,6 +160,11 @@ struct HetznerClient: Sendable {
         var labels: [String: String]?
         var model: HetznerFirewall { HetznerFirewall(id: id, name: name, labels: labels ?? [:]) }
     }
+    private struct Paged: Decodable {
+        struct Meta: Decodable { struct P: Decodable { var next_page: Int? }; var pagination: P? }
+        var meta: Meta?
+        var nextPage: Int? { meta?.pagination?.next_page }
+    }
     private func decode<T: Decodable>(_ d: Data, _ t: T.Type) throws -> T {
         guard let v = try? JSONDecoder().decode(T.self, from: d) else { throw HetznerError.malformedResponse }
         return v
@@ -224,5 +231,42 @@ struct HetznerClient: Sendable {
     /// Succeeds when the firewall is already gone. `.inUse` / `.locked` mean it is still attached.
     func deleteFirewall(id: Int64) async throws {
         do { _ = try await call("DELETE", "/firewalls/\(id)") } catch HetznerError.notFound {}
+    }
+
+    // MARK: Machines added by the agent
+
+    /// The label selector that matches only machines the agent added for this parent server.
+    static func childSelector(parent: String) -> String { "\(managedByKey)=\(managedByValue),\(parentKey)=\(parent)" }
+
+    /// True only when a resource carries both labels for this parent. Checked again on every item a
+    /// selector query returns, so nothing without them can ever be deleted, whatever the API says.
+    static func isChild(_ labels: [String: String], of parent: String) -> Bool {
+        labels[managedByKey] == managedByValue && labels[parentKey] == parent
+    }
+
+    func listServers(labelSelector: String) async throws -> [HetznerServer] {
+        struct R: Decodable { var servers: [ServerDTO] }
+        var out: [HetznerServer] = []
+        var page = 1
+        while page <= 20 {
+            let data = try await call("GET", "/servers", query: ["label_selector": labelSelector, "per_page": "50", "page": String(page)])
+            out += try decode(data, R.self).servers.map(\.model)
+            guard let next = (try? decode(data, Paged.self))?.nextPage, next > page else { break }
+            page = next
+        }
+        return out
+    }
+
+    func listFirewalls(labelSelector: String) async throws -> [HetznerFirewall] {
+        struct R: Decodable { var firewalls: [FirewallDTO] }
+        var out: [HetznerFirewall] = []
+        var page = 1
+        while page <= 20 {
+            let data = try await call("GET", "/firewalls", query: ["label_selector": labelSelector, "per_page": "50", "page": String(page)])
+            out += try decode(data, R.self).firewalls.map(\.model)
+            guard let next = (try? decode(data, Paged.self))?.nextPage, next > page else { break }
+            page = next
+        }
+        return out
     }
 }

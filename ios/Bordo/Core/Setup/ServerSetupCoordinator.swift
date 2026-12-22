@@ -12,6 +12,8 @@ final class ServerSetupCoordinator: ObservableObject, ServerSetupModel {
     @Published private(set) var notice: String?
     /// Why the last input (subdomain, token, key) was refused; cleared when a new one is accepted.
     @Published private(set) var inputError: String?
+    /// The Hetzner-step choice: give the server the Hetzner token so the agent can add machines.
+    @Published private(set) var allowMachines = true
 
     private let env: SetupEnvironment
     private let session: CloudflareSession
@@ -35,6 +37,7 @@ final class ServerSetupCoordinator: ObservableObject, ServerSetupModel {
         if let s = environment.states.unfinished() {
             state = s
             hostnamePreview = s.hostname
+            allowMachines = s.allowMachines
             retryAction = { [unowned self] in await self.resumeProvisioning() }
             step = .failed(SetupFailure(
                 title: "Setup was interrupted",
@@ -100,6 +103,8 @@ final class ServerSetupCoordinator: ObservableObject, ServerSetupModel {
         s.range(of: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", options: .regularExpression) != nil
     }
 
+    func setAllowMachines(_ on: Bool) { allowMachines = on }
+
     func submitHetznerToken(_ token: String) async {
         let t = token.trimmed
         guard !t.isEmpty else { inputError = "Paste your Hetzner token."; return }
@@ -128,6 +133,7 @@ final class ServerSetupCoordinator: ObservableObject, ServerSetupModel {
             env.secrets.set(k, .llmKey, scope: scope)
             env.secrets.set(try BootCode.generate(random: env.random).code, .pairCode, scope: scope)
             s.agentTokenSkipped = sensitiveGranted == false
+            s.allowMachines = allowMachines
             env.states.save(s)
             state = s
             inputError = nil
@@ -247,7 +253,7 @@ final class ServerSetupCoordinator: ObservableObject, ServerSetupModel {
         }
 
         if s.serverID == nil {
-            try await createCloudResources(hetzner: hetzner, llmKey: llmKey, code: code)
+            try await createCloudResources(hetzner: hetzner, llmKey: llmKey, code: code, hcloudToken: hToken)
             s = state!
         }
 
@@ -277,7 +283,7 @@ final class ServerSetupCoordinator: ObservableObject, ServerSetupModel {
     }
 
     /// Tunnel, agent token, firewall and server, each skipped when already done.
-    private func createCloudResources(hetzner: HetznerClient, llmKey: String, code: String) async throws {
+    private func createCloudResources(hetzner: HetznerClient, llmKey: String, code: String, hcloudToken: String) async throws {
         guard let s0 = state else { return }
         let scope = s0.id.uuidString
 
@@ -333,6 +339,7 @@ final class ServerSetupCoordinator: ObservableObject, ServerSetupModel {
         }
         let boot = BootConfig(hostname: s0.hostname, tunnelToken: tunnel.connectorToken, pairHash: BootCode.hash(code),
                               llmProvider: s0.llmProvider, llmKey: llmKey, cloudflareAPIToken: agentToken,
+                              hcloudToken: s0.allowMachines ? hcloudToken : "",
                               cliVersion: env.cliVersion)
         let userData = try UserDataBuilder.build(boot, script: try env.script())
         var labels = HetznerClient.ownLabels(serverName: name)

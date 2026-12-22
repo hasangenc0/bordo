@@ -54,7 +54,7 @@ Compact JSON (no spaces or newlines, no trailing newline), UTF-8, keys in exactl
 key except `version` is omitted when empty.
 
 ```json
-{"version":1,"hostname":"agent.example.com","tunnel_token":"...","pair_hash":"<hex sha256>","llm_provider":"deepseek|anthropic","llm_key":"...","cloudflare_api_token":"...","cli_version":"v0.4.1"}
+{"version":1,"hostname":"agent.example.com","tunnel_token":"...","pair_hash":"<hex sha256>","llm_provider":"deepseek|anthropic","llm_key":"...","cloudflare_api_token":"...","hcloud_token":"...","cli_version":"v0.4.1"}
 ```
 
 | key | meaning |
@@ -65,6 +65,7 @@ key except `version` is omitted when empty.
 | `pair_hash` | lowercase hex SHA-256 of the normalised first pairing code (see section 5). Written to `bordo.conf` as `BORDO_PAIR_BOOTSTRAP_HASH`. |
 | `llm_provider` | `deepseek` or `anthropic`. Required when `llm_key` is set. |
 | `llm_key` | the provider's API key. With `anthropic` it is stored as `ANTHROPIC_API_KEY`; with `deepseek` it is given to first-run setup. |
+| `hcloud_token` | stored as `HCLOUD_TOKEN` so the agent can create region machines on Hetzner. Optional. |
 | `cloudflare_api_token` | stored as `CLOUDFLARE_API_TOKEN` so the agent's domain tools can publish apps. |
 | `cli_version` | bordo CLI release to install, e.g. `v0.4.1`. Empty installs the latest. |
 
