@@ -25,6 +25,6 @@ final class DiskUsageTests: XCTestCase {
     }
 
     func testUnreachableIsRed() {
-        XCTAssertEqual(StatusBadge.color("unreachable"), .red)
+        XCTAssertEqual(StatusBadge.tone("unreachable"), .danger)
     }
 }

@@ -147,11 +147,11 @@ struct ObserveView: View {
             }.pickerStyle(.menu)
             Spacer()
             Button { focused = false; Task { await run() } } label: { Text(running ? "Running…" : "Run").frame(minWidth: 70) }
-                .buttonStyle(.borderedProminent).disabled(running || query.trimmed.isEmpty)
+                .buttonStyle(.primary).disabled(running || query.trimmed.isEmpty)
         }
 
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack { ForEach(examples, id: \.self) { q in Button { query = q; Task { await run() } } label: { Text(q).font(.system(.caption2, design: .monospaced)).lineLimit(1) }.buttonStyle(.bordered).controlSize(.small) } }
+            HStack { ForEach(examples, id: \.self) { q in Button { query = q; Task { await run() } } label: { Text(q).font(.system(.caption, design: .monospaced)).lineLimit(1) }.buttonStyle(.softCompact) } }
         }
 
         if let error { ErrorBanner(message: error) }
@@ -189,7 +189,7 @@ struct ObserveView: View {
                     (Text(l.ts, format: .dateTime.hour().minute().second()).foregroundColor(.secondary)
                         + Text(regions.count > 1 ? " [\(l.region)] " : " ").foregroundColor(.secondary)
                         + Text(l.line))
-                        .font(.system(size: 11, design: .monospaced)).textSelection(.enabled)
+                        .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }

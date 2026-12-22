@@ -95,7 +95,7 @@ private struct CatalogRow: View {
                     Text(entry.description).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
                 if case .failed(let message) = status {
-                    Text(message).font(.caption).foregroundStyle(.red).lineLimit(3)
+                    Text(message).font(.caption).foregroundStyle(Theme.danger).lineLimit(3)
                 }
                 if case .unsupported = status {
                     Text("Needs a newer version of the app.").font(.caption).foregroundStyle(.secondary)
@@ -122,13 +122,13 @@ private struct CatalogRow: View {
                     Image(systemName: "checkmark.circle.fill")
                     Text("Connected")
                 }
-                .font(.caption.weight(.medium)).foregroundStyle(.green)
-                if let tools { Text("\(tools) tool\(tools == 1 ? "" : "s")").font(.caption2).foregroundStyle(.secondary) }
+                .font(.caption.weight(.semibold)).foregroundStyle(Theme.success)
+                if let tools { Text("\(tools) tool\(tools == 1 ? "" : "s")").font(.caption).foregroundStyle(.secondary) }
             }
         case .needsSignIn:
-            pill("Sign in", color: .orange)
+            pill("Sign in", tone: .warning)
         case .failed:
-            pill("Retry", color: .red)
+            pill("Retry", tone: .danger)
         case .added(let label):
             Text(label).font(.caption).foregroundStyle(.secondary)
         case .unsupported:
@@ -136,10 +136,10 @@ private struct CatalogRow: View {
         }
     }
 
-    private func pill(_ text: String, color: Color) -> some View {
-        Text(text).font(.caption.weight(.semibold)).foregroundStyle(color)
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(color.opacity(0.14), in: Capsule())
+    private func pill(_ text: String, tone: Tone) -> some View {
+        Text(text).font(.caption.weight(.semibold)).foregroundStyle(tone.color)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(tone.tint, in: Capsule())
     }
 }
 
@@ -147,7 +147,11 @@ private struct CatalogRow: View {
 private struct CatalogAvatar: View {
     let entry: CatalogEntry
     var body: some View {
-        let tint = Color(hue: entry.hue, saturation: 0.65, brightness: 0.8)
+        // Dark enough to read as text on its own 16% tint in light mode, light enough in dark mode.
+        let tint = Color(uiColor: UIColor { t in
+            t.userInterfaceStyle == .dark ? UIColor(hue: entry.hue, saturation: 0.45, brightness: 1.0, alpha: 1)
+                                          : UIColor(hue: entry.hue, saturation: 0.85, brightness: 0.48, alpha: 1)
+        })
         Text(entry.monogram)
             .font(.system(.title3, design: .rounded).weight(.semibold))
             .foregroundStyle(tint)
@@ -238,7 +242,7 @@ private struct GitHubLoginSheet: View {
                         }
                         .padding(.vertical, 4)
                     case .connected:
-                        Label("GitHub connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        Label("GitHub connected", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.success)
                     default:
                         HStack { ProgressView(); Text("Asking GitHub for a code…").foregroundStyle(.secondary) }
                     }

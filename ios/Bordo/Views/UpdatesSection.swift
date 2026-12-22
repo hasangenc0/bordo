@@ -49,12 +49,12 @@ struct UpdatesSection: View {
         } else {
             versionRow(s)
             if let m = s.manifestError {
-                Label("Could not look for a new version right now.", systemImage: "wifi.exclamationmark").font(.footnote).foregroundStyle(.orange)
+                Label("Could not look for a new version right now.", systemImage: "wifi.exclamationmark").font(.footnote).foregroundStyle(Theme.warning)
                 Text(m).font(.caption2).foregroundStyle(.secondary)
             }
             if !s.helperNewEnough {
                 VStack(alignment: .leading, spacing: 4) {
-                    Label("This release needs the update helper updated first", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
+                    Label("This release needs the update helper updated first", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.warning)
                     if let m = s.helperMessage { Text(m).font(.caption2).foregroundStyle(.secondary) }
                 }
             }
@@ -76,7 +76,7 @@ struct UpdatesSection: View {
             if s.updateAvailable {
                 Label("Update available", systemImage: "arrow.down.circle.fill").labelStyle(.titleAndIcon).font(.caption).foregroundStyle(.blue)
             } else if s.manifestError == nil {
-                Label("Up to date", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(.green)
+                Label("Up to date", systemImage: "checkmark.circle.fill").font(.caption).foregroundStyle(Theme.success)
             }
         }
     }
@@ -102,7 +102,7 @@ struct UpdatesSection: View {
             HStack {
                 Text(ServiceVersion(json: ["name": .string(step.service)]).friendlyName)
                 Spacer()
-                Text(step.label).font(.caption).foregroundStyle(step.status == "failed" ? .red : .secondary)
+                Text(step.label).font(.caption).foregroundStyle(step.status == "failed" ? Theme.danger : .secondary)
             }
         }
         Text("You can leave this screen. The update keeps going on the server.").font(.caption).foregroundStyle(.secondary)
@@ -131,9 +131,9 @@ struct UpdatesSection: View {
 
     @ViewBuilder private func outcomeRow(_ o: UpdateOutcome) -> some View {
         switch o {
-        case .succeeded(let m): Label(m, systemImage: "checkmark.circle.fill").font(.footnote).foregroundStyle(.green)
-        case .rolledBack(let m): Label(m, systemImage: "arrow.uturn.backward.circle").font(.footnote).foregroundStyle(.orange)
-        case .failed(let m): Label("The update failed: \(m)", systemImage: "xmark.octagon").font(.footnote).foregroundStyle(.red)
+        case .succeeded(let m): Label(m, systemImage: "checkmark.circle.fill").font(.footnote).foregroundStyle(Theme.success)
+        case .rolledBack(let m): Label(m, systemImage: "arrow.uturn.backward.circle").font(.footnote).foregroundStyle(Theme.warning)
+        case .failed(let m): Label("The update failed: \(m)", systemImage: "xmark.octagon").font(.footnote).foregroundStyle(Theme.danger)
         case .stillRunning: Label("This is taking longer than usual. Check back in a few minutes.", systemImage: "clock").font(.footnote).foregroundStyle(.secondary)
         }
     }

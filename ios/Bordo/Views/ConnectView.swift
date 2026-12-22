@@ -52,8 +52,8 @@ private struct GitHubSection: View {
                 HStack { ProgressView(); Text("Checking GitHub…").foregroundStyle(.secondary) }
             case .connected(let login, let warning):
                 Label(login.map { "Connected as \($0)" } ?? "GitHub connected", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                if let warning { Text(warning).font(.footnote).foregroundStyle(.orange) }
+                    .foregroundStyle(Theme.success)
+                if let warning { Text(warning).font(.footnote).foregroundStyle(Theme.warning) }
                 Button("Connect a different account") { Task { await model.begin() } }.disabled(!model.deviceReady)
                 AgentAccessRows(access: access)
             case .starting:
@@ -143,9 +143,9 @@ private struct AgentAccessRows: View {
         }
         if access.loginMissing {
             Text("The agent cannot find Bordo's GitHub login. Connect GitHub again, then turn this on.")
-                .font(.footnote).foregroundStyle(.orange)
+                .font(.footnote).foregroundStyle(Theme.warning)
         }
-        if let n = access.notice { Label(n, systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.green) }
+        if let n = access.notice { Label(n, systemImage: "checkmark.circle").font(.footnote).foregroundStyle(Theme.success) }
         if let e = access.error { ErrorBanner(message: e).listRowInsets(.init()) }
 
         if access.usesSeparateToken {
@@ -160,7 +160,7 @@ private struct AgentAccessRows: View {
 
         if access.needsAttention {
             VStack(alignment: .leading, spacing: 6) {
-                if let m = access.attentionMessage { Text(m).font(.caption).foregroundStyle(.red) }
+                if let m = access.attentionMessage { Text(m).font(.caption).foregroundStyle(Theme.danger) }
                 DisclosureGroup("Use a personal access token instead", isExpanded: $access.showToken) {
                     SecureField("ghp_…", text: $access.token)
                         .textContentType(.password)
@@ -185,7 +185,7 @@ private struct MCPSection: View {
     var body: some View {
         Section {
             if let e = model.error { ErrorBanner(message: e).listRowInsets(.init()) }
-            if let n = model.notice { Label(n, systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.green) }
+            if let n = model.notice { Label(n, systemImage: "checkmark.circle").font(.footnote).foregroundStyle(Theme.success) }
             if model.loaded && model.servers.isEmpty {
                 Text("No MCP servers yet. Pick one from the catalog to give the agent more tools: GitHub, Notion, Linear, Stripe and more.")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -233,13 +233,13 @@ private struct MCPRow: View {
             Text(server.url).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             if server.state == .connected {
                 Text("\(server.tools) tool\(server.tools == 1 ? "" : "s")" + (server.autoApprove ? " · auto-approve on" : ""))
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(.secondary)
             }
             if server.needsSignIn {
-                Button("Sign in", action: signIn).buttonStyle(.borderedProminent).controlSize(.small)
+                Button("Sign in", action: signIn).buttonStyle(.softCompact)
             }
             if !server.error.isEmpty && server.state != .connected {
-                Text(server.error).font(.caption).foregroundStyle(.red)
+                Text(server.error).font(.caption).foregroundStyle(Theme.danger)
             }
         }
         .contextMenu {
@@ -249,20 +249,21 @@ private struct MCPRow: View {
     }
 
     @ViewBuilder private var badge: some View {
-        let c: Color = {
+        let tone: Tone = {
             switch server.state {
-            case .connected: return .green
-            case .connecting, .restarting, .needsAuth: return .orange
-            case .failed: return .red
-            case .disabled, .unknown: return .gray
+            case .connected: return .success
+            case .connecting, .restarting, .needsAuth: return .warning
+            case .failed: return .danger
+            case .disabled, .unknown: return .neutral
             }
         }()
+        let c = tone.color
         HStack(spacing: 5) {
-            Circle().fill(c).frame(width: 6, height: 6)
-            Text(server.state.label).font(.caption2.weight(.medium)).foregroundStyle(c)
+            Image(systemName: tone.icon).font(.caption2)
+            Text(server.state.label).font(.caption.weight(.semibold)).foregroundStyle(c)
         }
         .padding(.horizontal, 9).padding(.vertical, 4)
-        .background(c.opacity(0.12), in: Capsule())
+        .background(tone.tint, in: Capsule())
     }
 }
 
@@ -306,7 +307,7 @@ private struct AddMCPServerSheet: View {
                 } footer: { Text("Leave this off unless you trust the server completely. When on, the agent can use its write tools without asking you.") }
 
                 if showProblems && !model.draft.isValid {
-                    Section { ForEach(model.draft.problems, id: \.self) { Text($0).font(.footnote).foregroundStyle(.red) } }
+                    Section { ForEach(model.draft.problems, id: \.self) { Text($0).font(.footnote).foregroundStyle(Theme.danger) } }
                 }
                 if let e = model.error { Section { ErrorBanner(message: e).listRowInsets(.init()) } }
             }
@@ -366,14 +367,14 @@ private struct ServicesSection: View {
 
     @ViewBuilder private func secretsRows(_ s: OpsSecrets) -> some View {
         if !s.configured {
-            Label("No secret store is set up on this server.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            Label("No secret store is set up on this server.", systemImage: "exclamationmark.triangle").foregroundStyle(Theme.warning)
         } else if let e = s.error {
-            Label(e, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
+            Label(e, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Theme.danger)
         } else if s.missingRequired.isEmpty {
-            Label("All required secrets are present", systemImage: "checkmark.shield").foregroundStyle(.green)
+            Label("All required secrets are present", systemImage: "checkmark.shield").foregroundStyle(Theme.success)
         } else {
             Label("Missing: " + s.missingRequired.map(\.name).joined(separator: ", "), systemImage: "exclamationmark.triangle")
-                .font(.footnote).foregroundStyle(.red)
+                .font(.footnote).foregroundStyle(Theme.danger)
         }
         let optionalPresent = s.optional.filter(\.present).map(\.name)
         if !optionalPresent.isEmpty {
@@ -395,7 +396,7 @@ private struct ServicesSection: View {
                 if model.restarting.contains(svc.name) {
                     ProgressView().controlSize(.small)
                 } else if st.canRestart(svc.name) {
-                    Button("Restart") { confirm = svc.name }.buttonStyle(.bordered).controlSize(.small)
+                    Button("Restart") { confirm = svc.name }.buttonStyle(.softCompact)
                 }
             }
         }

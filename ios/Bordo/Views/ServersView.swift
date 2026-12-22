@@ -5,6 +5,7 @@ struct ServersView: View {
     @EnvironmentObject var profiles: ProfileStore
     @EnvironmentObject var connection: ConnectionManager
     @State private var editing: ServerProfile?
+    @State private var deleting: ServerProfile?
     @State private var creating = false
     @State private var settingUp = false
     @AppStorage("bordo.lastProfile") private var lastProfile = ""
@@ -14,7 +15,7 @@ struct ServersView: View {
         NavigationStack {
             List {
                 if case .failed(let msg) = connection.state {
-                    ErrorBanner(message: msg).listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16)).listRowSeparator(.hidden).listRowBackground(Color.clear)
+                    ErrorBanner(message: msg).plainRow()
                 }
                 Group {
                     ForEach(profiles.profiles) { p in
@@ -23,12 +24,12 @@ struct ServersView: View {
                                 Avatar(name: p.displayName)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(p.displayName).font(.headline).foregroundStyle(.primary)
-                                    Text(p.transport == .https ? (p.baseURL?.host ?? p.url) : "\(p.username)@\(p.host):\(p.sshPort)").font(.caption).foregroundStyle(.secondary)
+                                    Text(p.transport == .https ? (p.baseURL?.host ?? p.url) : "\(p.username)@\(p.host):\(p.sshPort)").font(.footnote).foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 if case .connecting(let step) = connection.state, connection.profile?.id == p.id {
                                     ProgressView()
-                                    Text(step).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    Text(step).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                                 } else {
                                     Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary)
                                 }
@@ -37,31 +38,39 @@ struct ServersView: View {
                         .buttonStyle(.plain)
                         .cardRow()
                         .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) { profiles.delete(p) } label: { Label("Delete", systemImage: "trash") }
-                            Button { editing = p } label: { Label("Edit", systemImage: "pencil") }.tint(.blue)
+                            Button(role: .destructive) { deleting = p } label: { Label("Delete", systemImage: "trash") }
+                            Button { editing = p } label: { Label("Edit", systemImage: "pencil") }.tint(Theme.info)
                         }
+                        .contextMenu {
+                            Button { editing = p } label: { Label("Edit", systemImage: "pencil") }
+                            Button(role: .destructive) { deleting = p } label: { Label("Delete", systemImage: "trash") }
+                        }
+                        .accessibilityHint("Connects to this server")
+                        .accessibilityAction(named: "Edit") { editing = p }
+                        .accessibilityAction(named: "Delete") { deleting = p }
                     }
-                }
-                if !profiles.profiles.isEmpty {
-                    Text("Swipe a server to edit or remove it.").font(.footnote).foregroundStyle(.secondary)
-                        .listRowSeparator(.hidden).listRowBackground(Color.clear)
                 }
             }
             .listStyle(.plain).screenBackground()
-            .overlay { if profiles.profiles.isEmpty { EmptyStateView(icon: "server.rack", title: "No servers yet", hint: "Tap + and add the machine that runs Bordo. The app connects over SSH, or over https when the server is published behind Cloudflare Access.") } }
+            .overlay { if profiles.profiles.isEmpty { EmptyStateView(icon: "server.rack", title: "No servers yet", hint: "Add the machine that runs Bordo. The app connects over SSH, or over https when the server is published behind Cloudflare Access.", actionTitle: "Add a server") { creating = true } } }
             .navigationTitle("Bordo")
             .toolbar {
-                ToolbarItem(placement: .primaryAction) { Button { creating = true } label: { Image(systemName: "plus") } }
+                ToolbarItem(placement: .primaryAction) { Button { creating = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add server") }
             }
             .sheet(isPresented: $creating) { ServerEditView(profile: ServerProfile()) }
             // Guided setup of a brand-new server (Hetzner + Cloudflare), no terminal needed.
             .safeAreaInset(edge: .bottom) {
-                Button { settingUp = true } label: { Label("Set up a new server", systemImage: "wand.and.stars").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 28) }
-                    .buttonStyle(.borderedProminent).controlSize(.large).padding(.horizontal, 16).padding(.vertical, 8)
+                Button { settingUp = true } label: { Label("Set up a new server", systemImage: "wand.and.stars") }
+                    .buttonStyle(.primary).padding(.horizontal, 16).padding(.vertical, 8)
+                    .background(.bar)
                     .accessibilityHint("Creates a private server for you in about 5 minutes")
             }
             .fullScreenCover(isPresented: $settingUp) { SetupFlowHost { settingUp = false } }
             .sheet(item: $editing) { ServerEditView(profile: $0) }
+            .confirmationDialog("Remove this server?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                                titleVisibility: .visible, presenting: deleting) { p in
+                Button("Remove \(p.displayName)", role: .destructive) { profiles.delete(p) }
+            } message: { _ in Text("Its saved keys and token are deleted from this phone. The server itself isn't touched.") }
             .task {
                 // Reopen straight into the last server, like the web console staying signed in.
                 guard !triedAutoConnect else { return }
@@ -199,9 +208,9 @@ struct ServerEditView: View {
         } else {
             if let line = publicLine {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Public key — add to the server's ~/.ssh/authorized_keys").font(.caption).foregroundStyle(.secondary)
-                    Text(line).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
-                    HStack { CopyButton(text: line); ShareLink(item: line) { Label("Share", systemImage: "square.and.arrow.up").font(.caption) }.buttonStyle(.bordered).controlSize(.small) }
+                    Text("Public key: add to the server's ~/.ssh/authorized_keys").font(.footnote).foregroundStyle(.secondary)
+                    Text(line).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                    HStack { CopyButton(text: line); ShareLink(item: line) { Label("Share", systemImage: "square.and.arrow.up") }.buttonStyle(.softCompact) }
                 }
             } else {
                 Text("Private key saved in the Keychain.").font(.footnote).foregroundStyle(.secondary)

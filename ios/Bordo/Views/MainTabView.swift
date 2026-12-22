@@ -25,7 +25,7 @@ struct MainTabView: View {
             ObserveView(client: client)
                 .tabItem { Label("Observe", systemImage: "chart.xyaxis.line") }.tag(Router.Tab.observe)
             SettingsView(client: client)
-                .tabItem { Label("Server", systemImage: "gearshape") }.tag(Router.Tab.settings)
+                .tabItem { Label("Settings", systemImage: "gearshape") }.tag(Router.Tab.settings)
         }
         .environmentObject(router)
     }
@@ -36,6 +36,7 @@ struct SettingsView: View {
     @EnvironmentObject var connection: ConnectionManager
     @EnvironmentObject var profiles: ProfileStore
     @State private var removing: ServerProfile?
+    @State private var confirmingDisconnect = false
 
     var body: some View {
         NavigationStack {
@@ -59,17 +60,20 @@ struct SettingsView: View {
                             LabeledContent("SSH", value: "\(p.username)@\(p.host):\(p.sshPort)")
                             LabeledContent("Agent", value: "127.0.0.1:\(p.agentPort) via tunnel")
                             if let fp = HostKeyStore.trusted(p.hostKeyID) {
-                                LabeledContent("Host key") { Text(HostKeyStore.fingerprint(openSSH: fp)).font(.caption2).textSelection(.enabled) }
+                                LabeledContent("Host key") { Text(HostKeyStore.fingerprint(openSSH: fp)).font(.caption.monospaced()).textSelection(.enabled) }
                             }
                         }
                     }
                 }
                 Section {
-                    Button("Disconnect", role: .destructive) {
-                        // Forget the last server, or the Servers screen would reopen it straight away.
-                        UserDefaults.standard.removeObject(forKey: "bordo.lastProfile")
-                        Task { await connection.disconnect() }
-                    }
+                    Button("Disconnect", role: .destructive) { confirmingDisconnect = true }
+                        .confirmationDialog("Disconnect from this server?", isPresented: $confirmingDisconnect, titleVisibility: .visible) {
+                            Button("Disconnect", role: .destructive) {
+                                // Forget the last server, or the Servers screen would reopen it straight away.
+                                UserDefaults.standard.removeObject(forKey: "bordo.lastProfile")
+                                Task { await connection.disconnect() }
+                            }
+                        } message: { Text("You can reconnect from the server list. Running agent work carries on.") }
                 }
                 // Only for servers the guided setup created, since it knows what to clean up.
                 if let p = connection.profile, p.createdBySetup {
@@ -80,7 +84,7 @@ struct SettingsView: View {
                     }
                 }
             }
-            .navigationTitle("Server")
+            .navigationTitle("Settings")
             .fullScreenCover(item: $removing) { p in
                 RemovalFlowHost(profile: p) { removed in
                     removing = nil
@@ -116,7 +120,7 @@ struct NotificationsSection: View {
                 HStack { Text("Send a test notification"); if testing { Spacer(); ProgressView() } }
             }
             .disabled(testing)
-            if let result { Text(result).font(.footnote).foregroundStyle(.secondary) }
+            if let result { Text(result).font(.footnote).foregroundStyle(.secondary).accessibilityLabel("Result: \(result)") }
         } header: {
             Text("Notifications")
         } footer: {

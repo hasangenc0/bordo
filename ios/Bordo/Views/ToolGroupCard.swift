@@ -20,14 +20,14 @@ struct ToolGroupCard: View {
                 HStack(spacing: 8) {
                     if running.isEmpty {
                         Image(systemName: failed > 0 ? "exclamationmark.triangle.fill" : "checkmark.circle")
-                            .foregroundStyle(failed > 0 ? Color.red : Theme.accent).frame(width: 18)
+                            .foregroundStyle(failed > 0 ? Theme.danger : Theme.accent).frame(width: 18)
                     } else {
                         ProgressView().controlSize(.small)
                     }
                     Text(label).font(.footnote.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
-                    if failed > 0 { Text("\(failed) failed").font(.caption).foregroundStyle(.red) }
+                    if failed > 0 { Text("\(failed) failed").font(.caption).foregroundStyle(Theme.danger) }
                     Spacer(minLength: 0)
-                    Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                    Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 }
             }
             .buttonStyle(.plain)
