@@ -127,6 +127,12 @@ func (c *cfClient) locateAgentTunnel(ctx context.Context, host string) (*agentTu
 		}
 		account = zones[0].Account.ID
 	}
+	return c.agentTunnelIn(ctx, account, host)
+}
+
+// agentTunnelIn scans the account's tunnels for the one with a rule that sends host (or any
+// hostname, when host is empty) to bordo-agent.
+func (c *cfClient) agentTunnelIn(ctx context.Context, account, host string) (*agentTunnel, error) {
 	var ts []struct {
 		ID string `json:"id"`
 	}
