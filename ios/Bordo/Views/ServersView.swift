@@ -52,7 +52,7 @@ struct ServersView: View {
                 }
             }
             .listStyle(.plain).screenBackground()
-            .overlay { if profiles.profiles.isEmpty { EmptyStateView(icon: "server.rack", title: "No servers yet", hint: "Add the machine that runs Bordo. The app connects over SSH, or over https when the server is published behind Cloudflare Access.", actionTitle: "Add a server") { creating = true } } }
+            .overlay { if profiles.profiles.isEmpty { EmptyStateView(icon: "server.rack", title: "No servers yet", hint: "Tap Set up a new server and Bordo creates one for you in a few minutes. Already run a Bordo server? Connect to it here.", actionTitle: "Connect an existing server") { creating = true } } }
             .navigationTitle("Bordo")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) { Button { creating = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add server") }
