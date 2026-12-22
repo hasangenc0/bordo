@@ -71,3 +71,6 @@ templates/**/build/
 # k3s / kubeconfig
 kubeconfig.yaml
 *.kubeconfig
+
+# Personal signing team (see ios/Config/Base.xcconfig)
+ios/Config/Local.xcconfig
