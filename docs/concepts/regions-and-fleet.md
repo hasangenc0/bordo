@@ -2,82 +2,113 @@
 
 ## Concepts
 
-### VM
-Any Linux machine reachable over SSH. Could be a VPS, a bare-metal server, a cloud VM,
-or a Raspberry Pi. Bordo has no cloud-provider dependencies.
+### Machine
+A Linux server that runs your apps. On a server made by the phone app the agent creates it for you on
+your Hetzner account. You can also bring any Ubuntu machine you already have (a VPS, a cloud VM, a
+Raspberry Pi) and join it with one command. No SSH is involved either way.
 
 ### Region
-A named group of one or more VMs running a single k3s cluster. Regions are logical —
-you define the name; Bordo doesn't prescribe geography.
-
-Example regions: `us-east-1`, `eu-west-1`, `home-lab`, `staging`.
+A named deploy target: one machine today, backed by a k3s cluster. You choose the name; Bordo doesn't
+prescribe geography. Example regions: `us-east`, `eu-west`, `home-lab`, `staging`.
 
 ### Cluster
-A k3s Kubernetes cluster. One per region. Bordo bootstraps it automatically when you
-add a region with `bordo region add`.
+A k3s Kubernetes cluster. One per region. The machine installs it itself on first boot.
 
 ### Fleet
-The set of all regions registered with a Bordo control plane. The fleet controller
-watches cluster health and syncs desired workload state across regions.
+The set of all regions registered with a Bordo control plane. The control plane keeps the desired state
+of each region; each region pulls it and reports back.
 
-### Node
-A VM that has joined a regional cluster. A region can grow from one node (the control
-node) to many worker nodes.
+## Adding a region from the phone (the normal way)
 
-## Adding a region
+Ask the agent: "add a machine in us-east". It uses its `region_add_machine` tool. Because this costs
+money on your Hetzner account and changes your Cloudflare Tunnel, it first shows an approval card that
+says what it will create (server type, location, region name). Nothing happens until you approve.
+
+It needs the Hetzner token, which the app stores on the server when you leave **Let Bordo add machines
+for your apps** on during setup. You never type an IP address: the agent finds its own address and the
+new machine's.
+
+After you approve, the agent:
+
+1. Registers the region and mints a single-use join token.
+2. Adds one Cloudflare Tunnel route for the node-facing control-plane paths of your agent's hostname:
+   `/fleet/redeem`, `/fleet/register`, `/fleet/desired-state` and `/fleet/status`. Each one needs a
+   single-use join token or a per-region cluster token. The admin API is not exposed.
+3. Creates a firewalled Hetzner server (default `cx23`, Ubuntu 24.04, `fsn1`, falling back to `nbg1`
+   then `hel1` when a location has no capacity). Its first-boot script installs k3s and joins the
+   fleet with the one-time token.
+4. Records the machine's IP so `app_endpoints` can return full URLs.
+
+Then ask the agent to check `region_health` until the region is healthy (usually 3 to 6 minutes) and
+deploy. Asking again for a region that already has a machine returns that machine; it never creates a
+second one.
+
+### What the machine can and can't do
+
+The machine only calls out: to the control plane over HTTPS through the tunnel (`redeem`, `register`,
+`desired-state`, `status`), and to GitHub and the image registry for downloads. So:
+
+- Outbound traffic is open.
+- There is no inbound SSH and no inbound Kubernetes API port.
+- The one inbound rule is TCP 30000-32767 (where deployed apps listen), from your agent server's IP
+  only. That is what lets the agent probe the apps it deployed.
+- If the agent server's IP can't be found, no inbound rule is added at all.
+
+### Labels
+
+Everything the agent creates on Hetzner is labelled:
+
+| Label | Value |
+|---|---|
+| `managed-by` | `bordo-app` |
+| `bordo-region` | the region name |
+| `bordo-parent` | your agent server's name (`bordo-<hostname>` with dashes, at most 60 characters) |
+
+Those labels are how removal finds exactly what Bordo made, and nothing else.
+
+## Removing a machine
+
+- **One region:** ask the agent to remove it (`region_remove_machine`). It shows an approval card, then
+  deletes the labelled server and firewall. The region stays registered in Bordo and shows as
+  unreachable.
+- **The whole server:** removing the server in the app first deletes every machine and firewall labelled
+  with that server's `bordo-parent` value, then the server itself. Nothing without those labels is
+  deleted.
+
+Everything on a removed machine is lost, and apps running in that region go down.
+
+## Bringing your own machine
+
+If there is no Hetzner token on the server (you turned the toggle off, or the server was made before
+the feature), or the machine already exists somewhere else, `region_add_machine` doesn't create
+anything. It returns a join command with your control-plane address already filled in. You create any
+Ubuntu server and run that command on it as root:
 
 ```bash
-# Add a region — Bordo SSHes in and installs k3s
-bordo region add \
-  --name us-east-1 \
-  --host 1.2.3.4 \
-  --key ~/.ssh/id_ed25519 \
-  --user ubuntu
-
-# Check fleet status
-bordo region list
+bordo region add my-server    # registers the region and prints the same kind of command
 ```
 
-What happens during `region add`:
-1. Bordo opens an SSH connection to the target VM.
-2. Installs Docker (if absent) and k3s as the Kubernetes distribution.
-3. Retrieves the cluster kubeconfig and stores it encrypted in the control-plane state.
-4. Registers the region in the project registry.
-5. Deploys the Bordo fleet agent (a Kubernetes DaemonSet) to the cluster.
-6. The region appears in `bordo region list` as `healthy`.
+The command installs k3s, redeems the one-time token over HTTPS and starts pulling its own config. The
+token is single-use and expires soon; run the command again (or `bordo region token my-server`) for a
+fresh one. The join is outbound-only: the control plane never stores an SSH key or cluster-admin
+credentials. See [no-ssh.md](../guides/no-ssh.md) and
+[ADR-0006](../architecture/ADR-0006-hardened-deployment.md).
 
-## Multi-region deployments
+After joining, record the machine's address if the agent didn't (`bordo region set-host my-server
+<ip>`), so deploys can print reachable URLs.
 
-Projects can be deployed to multiple regions simultaneously:
+## Deploying to a region
 
-```bash
-# Deploy to all regions
-bordo deploy my-api v1.2.3 --region all
-
-# Deploy to specific regions
-bordo deploy my-api v1.2.3 --region us-east-1,eu-west-1
-
-# Sequential rollout (safer for breaking changes)
-bordo deploy my-api v1.2.3 --region us-east-1 --then eu-west-1 --wait-healthy
-```
-
-## Growing a region
-
-Add more VMs to scale a region horizontally:
+Name the region when you deploy, in chat ("deploy my-api to us-east") or with the CLI:
 
 ```bash
-bordo node add \
-  --region us-east-1 \
-  --host 5.6.7.8 \
-  --key ~/.ssh/id_ed25519 \
-  --role worker
+bordo deploy create <project-id> <image-tag> --region us-east
 ```
 
 ## Fleet health
 
 ```bash
-bordo region list         # all regions + health
-bordo region status us-east-1   # detailed status for one region
+bordo region list    # all regions + health
 ```
 
-Or in chat: `show fleet status`.
+Or in chat: `show fleet status`, or ask for `region_health` on one region.
