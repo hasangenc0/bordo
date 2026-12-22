@@ -26,6 +26,9 @@ enum SetupStep: Equatable {
     var hostnamePreview: String? { get }            // e.g. "agent.example.com" once chosen
     var notice: String? { get }                     // a non-fatal heads-up for the current screen
     var inputError: String? { get }                 // why the last typed input was refused
+    /// Whether the server gets the Hetzner token so the agent can add machines (default true). Chosen on the Hetzner step.
+    var allowMachines: Bool { get }
+    func setAllowMachines(_ on: Bool)
     func start()                                     // welcome -> cloudflareSignIn
     func signInWithCloudflare() async               // runs ASWebAuthenticationSession (injectable presenter), then lists zones
     func chooseDomain(_ zone: SetupZone, subdomain: String)

@@ -8,6 +8,7 @@ final class FakeServerSetupModel: ServerSetupModel {
     @Published var hostnamePreview: String?
     @Published var notice: String?
     @Published var inputError: String?
+    @Published var allowMachines = true
     private(set) var calls: [String] = []
     private(set) var cancelled = false
 
@@ -39,6 +40,8 @@ final class FakeServerSetupModel: ServerSetupModel {
         hostnamePreview = SetupLogic.hostname(subdomain: subdomain, zone: zone.name)
         step = .hetznerToken
     }
+
+    func setAllowMachines(_ on: Bool) { calls.append("machines:\(on)"); allowMachines = on }
 
     func submitHetznerToken(_ token: String) async {
         calls.append("token:\(token.count)")
