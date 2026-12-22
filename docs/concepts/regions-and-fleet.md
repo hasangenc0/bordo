@@ -90,7 +90,10 @@ bordo region add my-server    # registers the region and prints the same kind of
 
 The command installs k3s, redeems the one-time token over HTTPS and starts pulling its own config. The
 token is single-use and expires soon; run the command again (or `bordo region token my-server`) for a
-fresh one. The join is outbound-only: the control plane never stores an SSH key or cluster-admin
+fresh one. Run it in the machine's own shell (SSH or the Hetzner console), never in the agent's sandbox:
+the script refuses to run inside a container unless `BORDO_ALLOW_CONTAINER=1`. When the agent's
+`region_add` hands you the command it also opens the control plane's node route on the Cloudflare Tunnel
+if it is missing, so servers whose tunnel predates that route can join too. The join is outbound-only: the control plane never stores an SSH key or cluster-admin
 credentials. See [no-ssh.md](../guides/no-ssh.md) and
 [ADR-0006](../architecture/ADR-0006-hardened-deployment.md).
 

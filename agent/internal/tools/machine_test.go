@@ -600,3 +600,68 @@ func TestRegionRemoveMachineDeletesOnlyLabelledResources(t *testing.T) {
 		t.Error("no token must be an error")
 	}
 }
+
+// region_add (the manual path) returns a complete command and opens the fleet route itself, so a
+// server whose tunnel predates the route no longer fails the join with the agent's generic 401.
+func TestRegionAddFillsInTheControlPlaneURLAndOpensTheFleetRoute(t *testing.T) {
+	t.Setenv("BORDO_PUBLIC_HOSTNAME", "")
+	cff, cf := newFakeTunnelCF(t)
+	_, cp := newFakeCPServer(t)
+	out, err := callTool(t, regionAddTool(cp, cf), map[string]any{"name": "eu-central"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, _ := out["join_command"].(string)
+	if !strings.Contains(cmd, "BORDO_CP_URL=https://"+testHost) || strings.Contains(cmd, "<") || !strings.Contains(cmd, "BORDO_JOIN_TOKEN=join-token-1") {
+		t.Errorf("join command must be complete: %q", cmd)
+	}
+	if _, has := out["warning"]; has {
+		t.Errorf("unexpected warning: %v", out["warning"])
+	}
+	fi, ai := fleetRuleIndexes(cff.ingress)
+	if fi < 0 || fi > ai {
+		t.Errorf("fleet route must be installed ahead of the agent rule: %v", cff.ingress)
+	}
+	ins, _ := out["instructions"].(string)
+	if !strings.Contains(ins, "TARGET machine") || !strings.Contains(ins, "code_exec") || strings.Contains(ins, "Replace <") {
+		t.Errorf("instructions must say where to run it and not ask to edit it: %q", ins)
+	}
+	// Idempotent: a second call changes nothing on the tunnel.
+	puts := cff.puts
+	if _, err := callTool(t, regionAddTool(cp, cf), map[string]any{"name": "eu-central"}); err != nil {
+		t.Fatal(err)
+	}
+	if cff.puts != puts {
+		t.Error("the route was written again")
+	}
+}
+
+func TestRegionAddWithoutCloudflareWarnsButStillReturnsTheCommand(t *testing.T) {
+	t.Setenv("BORDO_PUBLIC_HOSTNAME", testHost)
+	_, cp := newFakeCPServer(t)
+	out, err := callTool(t, regionAddTool(cp, newCFClient("")), map[string]any{"name": "eu-central"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd, _ := out["join_command"].(string); !strings.Contains(cmd, "BORDO_CP_URL=https://"+testHost) {
+		t.Errorf("join command: %q", cmd)
+	}
+	if w, _ := out["warning"].(string); !strings.Contains(w, "could not be checked") {
+		t.Errorf("warning = %q", w)
+	}
+}
+
+func TestRegionAddWithUnknownHostnameSaysSoPlainly(t *testing.T) {
+	t.Setenv("BORDO_PUBLIC_HOSTNAME", "")
+	_, cp := newFakeCPServer(t)
+	out, err := callTool(t, regionAddTool(cp, newCFClient("")), map[string]any{"name": "eu-central"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, has := out["join_command"]; has {
+		t.Error("no command can be complete without a hostname")
+	}
+	if w, _ := out["warning"].(string); !strings.Contains(w, "BORDO_PUBLIC_HOSTNAME") {
+		t.Errorf("warning = %q", w)
+	}
+}

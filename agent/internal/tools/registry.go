@@ -65,7 +65,7 @@ func NewBordoToolRegistry(cp *CPClient) *ToolRegistry {
 
 	// Region / fleet tools
 	r.Register(regionListTool(cp))
-	r.Register(regionAddTool(cp))
+	r.Register(regionAddTool(cp, cf))
 	r.Register(regionAddMachineTool(cp, cf, hc))
 	r.Register(regionRemoveMachineTool(cf, hc))
 	r.Register(regionSetHostTool(cp))

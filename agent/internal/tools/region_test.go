@@ -24,7 +24,8 @@ func regionAddAgainst(t *testing.T, register int) (map[string]any, error) {
 	}))
 	t.Cleanup(cp.Close)
 
-	out, err := regionAddTool(NewCPClient(cp.URL, "t")).Call(context.Background(), map[string]any{"name": "eu-central"})
+	t.Setenv("BORDO_PUBLIC_HOSTNAME", "agent.example.com")
+	out, err := regionAddTool(NewCPClient(cp.URL, "t"), newCFClient("")).Call(context.Background(), map[string]any{"name": "eu-central"})
 	if err != nil {
 		return nil, err
 	}
