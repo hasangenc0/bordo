@@ -113,6 +113,9 @@ func TestBootHappyPath(t *testing.T) {
 	if c["COMPOSE_PROFILES"] != "cloudflare" || c["BORDO_PAIR_BOOTSTRAP_HASH"] != fullBoot.PairHash || c["SECRETS_BACKEND"] != "local" {
 		t.Errorf("conf: %v", c)
 	}
+	if c["BORDO_PUBLIC_HOSTNAME"] != "agent.example.com" {
+		t.Errorf("BORDO_PUBLIC_HOSTNAME not written: %v", c)
+	}
 	if got := strings.Join(r.calls, ","); got != "install,up,setup" {
 		t.Errorf("calls %s", got)
 	}
@@ -168,6 +171,9 @@ func TestBootOptionalFieldsAbsent(t *testing.T) {
 	}
 	if _, ok := c["BORDO_PAIR_BOOTSTRAP_HASH"]; ok {
 		t.Error("pair hash written without one")
+	}
+	if _, ok := c["BORDO_PUBLIC_HOSTNAME"]; ok {
+		t.Error("public hostname written without one")
 	}
 	if len(r.setups) != 0 {
 		t.Error("setup ran without an LLM key")
