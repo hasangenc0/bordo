@@ -8,7 +8,7 @@ import (
 
 const (
 	defaultLLMURL   = "https://api.deepseek.com/chat/completions"
-	defaultLLMModel = "deepseek-chat"
+	defaultLLMModel = "deepseek-flash"
 )
 
 // LLMClient holds the settings of the OpenAI-compatible model endpoint (DeepSeek by default). The
@@ -24,7 +24,7 @@ type LLMClient struct {
 
 // NewLLMClient reads the endpoint settings.
 // DEEPSEEK_API_KEY — API key for the LLM provider
-// BORDO_LLM_MODEL  — model name override (default: deepseek-chat)
+// BORDO_LLM_MODEL  — model name override (default: deepseek-flash)
 // BORDO_LLM_URL    — completions endpoint override (default: https://api.deepseek.com/chat/completions)
 func NewLLMClient(apiKey string) *LLMClient {
 	token := os.Getenv("DEEPSEEK_API_KEY")
