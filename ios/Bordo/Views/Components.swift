@@ -128,7 +128,7 @@ struct EmptyStateView: View {
             if !hint.isEmpty { Text(hint) }
         } actions: {
             if let actionTitle, let action {
-                Button(actionTitle, action: action).buttonStyle(.primary).frame(maxWidth: 260)
+                Button(actionTitle, action: action).buttonStyle(PrimaryButtonStyle(fullWidth: false)).padding(.top, 4)
             }
         }
     }
