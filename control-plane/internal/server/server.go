@@ -928,7 +928,7 @@ func (s *Server) handleRuntimeConfig(w http.ResponseWriter, r *http.Request) {
 		BaseURL        string `json:"base_url,omitempty"`
 	}
 	cfg := runtimeConfig{
-		LLMModel: "deepseek-chat",
+		LLMModel: "deepseek-flash",
 	}
 	if s.settingsStore != nil {
 		cfg.DeepSeekAPIKey = s.settingsStore.GetOrDefault(settings.KeyDeepSeekKey, "")

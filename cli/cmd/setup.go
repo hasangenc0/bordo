@@ -168,7 +168,7 @@ func runSetup(ctx context.Context, o setupOpts) error {
 			baseURL = v
 		}
 		fmt.Println("\nOptional settings (press Enter to skip):")
-		llmModel = prompt("  LLM model override [deepseek-chat]: ", false)
+		llmModel = prompt("  LLM model override [deepseek-flash]: ", false)
 		llmURL = prompt("  LLM endpoint URL (leave empty for DeepSeek): ", false)
 		registryURL = prompt("  Container registry URL: ", false)
 	}
