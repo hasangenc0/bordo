@@ -21,19 +21,30 @@ The Cloudflare and Hetzner tokens the app uses to create your server are kept in
 
 ## What the server's boot data contains
 
-Hetzner passes the server its first-boot script as "user data", and **the instance metadata service serves it to anything running on the server for as long as the server exists**. In this setup the boot data holds:
+Hetzner passes the server its first-boot data as "user data", and **Hetzner's metadata service (169.254.169.254) keeps serving it for as long as the server exists; it cannot be edited or cleared afterwards**. In this setup the boot data holds:
 
-- the Cloudflare **tunnel connector token** (it lets anyone run a connector for your tunnel), and
-- your **LLM API key**, if you chose to provision it that way (`--llm-key-from-env`),
+- the Cloudflare **tunnel connector token** (it lets anyone run a connector for your tunnel),
+- the Cloudflare API token the agent uses for domains, and the optional Hetzner token (below),
+- your **LLM API key**, if you gave one during setup,
 - the pairing code's hash (harmless).
 
-Say it plainly: a process on the server, including code an agent runs for you, can read these. After first boot they are also kept in the server's secret store, which is encrypted at rest with a key on the same machine, so root on the server can read them. The optional Hetzner token, when you choose to give it to the server, is part of the boot data too.
+What first boot does about it, once the server has finished provisioning:
+
+- **Containers cannot read it.** Before any container starts, a small systemd unit (`bordo-metadata-guard`) adds one firewall rule (`DOCKER-USER`: drop traffic to 169.254.169.254). Code the agent runs in the sandbox, and every other container, can no longer ask the metadata service for the boot data. It follows Docker restarts and reboots.
+- **The copies on disk are removed.** `/etc/bordo/boot.json` is overwritten and deleted; cloud-init's copies of the user data (`user-data.txt`, `cloud-config.txt`, the pickled datasource, its scripts, and the sensitive instance data under `/run`) are overwritten and deleted; and the tokens are blanked out of cloud-init's and Bordo's logs. This happens only after a successful boot, because a re-run after a failure still needs them.
+
+What this does **not** fix, plainly:
+
+- **Anything running as a process on the server itself (root, or a service outside a container) can still read the boot data from the metadata service**, because the rule covers containers only. Anyone with root can also read the secret store, which holds the same values: it is encrypted with a key on the same machine.
+- The user data is still held by Hetzner for the life of the server. Anyone with access to your Hetzner project can use their own means to reach the server, and your Hetzner token is a full key to that project.
+- Overwriting a file is best effort on a journaling or copy-on-write disk, and the blanking of logs only catches the tokens and the encoded boot file as they were written; it cannot recognise a value that was transformed.
+- Both steps are best effort. If one fails, boot logs a warning in `/var/log/bordo-bootstrap.log` and carries on, so check that log if you rely on this. This was tested with fakes, not yet on a real Hetzner server.
 
 ## The Hetzner token on the server (adding machines)
 
 If the server has a Hetzner token (`HCLOUD_TOKEN`, optional), the agent can add and remove deploy machines itself (`region_add_machine`, `region_remove_machine`). Be clear about what that means:
 
-- The token sits in the server's local secret store, so **root on the server can read it**, and so can anything that reads the boot data (above). Anyone holding it can **create and delete servers, firewalls and other resources in that Hetzner project**, not only the ones Bordo made. Use a token from a project that holds only Bordo's servers, and rotate it if you suspect anything.
+- The token sits in the server's local secret store, so **root on the server can read it**, and so can any process on the host that reads the boot data from the metadata service (above; containers are blocked from it). Anyone holding it can **create and delete servers, firewalls and other resources in that Hetzner project**, not only the ones Bordo made. Use a token from a project that holds only Bordo's servers, and rotate it if you suspect anything.
 - The agent never prints it: it is scrubbed from every tool error and result. Creating or deleting a machine is **approval-gated**: the app shows a card saying what will be created or deleted, and for a new server that it costs money. Deletion only touches servers and firewalls that carry Bordo's labels for that region and your server.
 - To let a new machine join, the agent adds a Cloudflare Tunnel route that exposes only the four node-facing control-plane paths on the agent's hostname: `/fleet/redeem`, `/fleet/register`, `/fleet/desired-state` and `/fleet/status`. Each requires a single-use join token or a per-region cluster token; the admin API is not routed. The join token is also in the new machine's boot data, is single-use and expires within minutes.
 - Removing the server from the app also deletes the machines the agent added for it.
@@ -43,7 +54,7 @@ How to reduce the exposure:
 
 - Use a provider key with a **spending limit**, and rotate it if you suspect anything.
 - Treat a leaked or suspicious server like a leaked token: rotate the LLM key, then remove the server ([removing-a-server.md](removing-a-server.md)); removing it deletes the tunnel.
-- Roadmap, not done yet: clearing or rotating boot data after first boot so the metadata service no longer holds live secrets.
+- Rotate the tunnel token and the keys if you want the copy Hetzner holds to be useless: the metadata service cannot be cleared, so only rotation makes it harmless.
 
 ## Updates and the Docker socket
 
