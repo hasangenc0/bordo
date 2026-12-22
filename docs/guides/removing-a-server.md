@@ -4,7 +4,7 @@ Removing a server stops its charges and deletes everything on it. There is no un
 
 ## From the app
 
-App: open the server's settings and choose to remove it. The app is meant to delete the server, its firewall, the tunnel and the DNS record. This flow is not yet verified on a device; if it errors, use the CLI below, then check the list at the end.
+App: open the server's settings and choose to remove it. The app is meant to delete the server, its firewall, the tunnel and the DNS record. It also deletes machines the agent added for your apps: every Hetzner server and firewall labelled `managed-by=bordo-app` and `bordo-parent=<this server's label>`, servers first and then their firewalls. Anything without both labels is left alone. Not yet verified against real Hetzner. This flow is not yet verified on a device; if it errors, use the CLI below, then check the list at the end.
 
 ## From the CLI
 
@@ -14,7 +14,7 @@ export CLOUDFLARE_API_TOKEN=...    # only needed if the server has a tunnel
 bordo provision destroy --name bordo
 ```
 
-It deletes the server and its firewall, then the tunnel and DNS record that `bordo provision hetzner` created. It asks you to type the name first (`--yes` skips that) and refuses any server that was not created by `bordo provision`. A tunnel that is already gone is fine.
+It deletes the server and its firewall, then the tunnel and DNS record that `bordo provision hetzner` created. It asks you to type the name first (`--yes` skips that) and refuses any server that was not created by `bordo provision`. A tunnel that is already gone is fine. It does not delete machines the agent added for your apps; delete those in the Hetzner console (look for the label `bordo-parent`).
 
 ## Servers you made by hand
 

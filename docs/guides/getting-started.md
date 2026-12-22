@@ -24,7 +24,7 @@ There is no Bordo service in the middle. Your phone talks to Cloudflare and Hetz
 1. **App:** open Bordo and choose to set up a new server.
 2. **App:** sign in to Cloudflare. A Cloudflare page asks you to approve Bordo; the permissions are listed in the [security guide](security.md#cloudflare-permissions-the-app-asks-for). One of them (creating API tokens) is optional and you can decline it.
 3. **App:** pick the domain and hostname for the server, for example `agent.example.com`.
-4. **App:** paste your Hetzner project API token and choose a location.
+4. **App:** paste your Hetzner project API token and choose a location. This step has a switch, on by default: "Let Bordo add machines for your apps". On, your Hetzner token is also kept (encrypted) on your server so the agent can create extra machines for your apps; it asks you to approve each one, and each costs money on your Hetzner account. Off, the token is not sent to the server, and the agent gives you a command to join a machine yourself instead. This is not yet verified on a device.
 5. **App:** paste your DeepSeek or Anthropic key.
 6. **App:** tap create. The app creates the tunnel, the firewall and the server, waits for it to start (a few minutes), and pairs your phone with it.
 

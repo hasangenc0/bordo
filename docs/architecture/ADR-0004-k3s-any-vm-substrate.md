@@ -1,6 +1,6 @@
 # ADR-0004: k3s on Any VM as the Substrate
 
-**Status:** Accepted  
+**Status:** Accepted (the SSH bootstrap described here was replaced by one-time join tokens, see [ADR-0006](ADR-0006-hardened-deployment.md) and [regions and fleet](../concepts/regions-and-fleet.md))  
 **Date:** 2026-09-26  
 **Deciders:** Project founders
 

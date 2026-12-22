@@ -2,9 +2,7 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"strings"
 )
 
 func regionListTool(cp *CPClient) *Tool {
@@ -28,7 +26,7 @@ func regionAddTool(cp *CPClient) *Tool {
 			"If the region already exists, it is kept and a fresh token is minted for it (use this when a token expired). " +
 			"Returns a command the user runs ON the target machine to join the fleet — " +
 			"it installs k3s and connects outbound (no SSH key is ever needed or stored). " +
-			"This is the only way to add a machine; there is no SSH-bootstrap path.",
+			"Prefer region_add_machine, which creates the machine itself; use this only when the Hetzner token is missing or the user brings their own machine. There is no SSH-bootstrap path.",
 		Schema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -42,23 +40,12 @@ func regionAddTool(cp *CPClient) *Tool {
 				return nil, fmt.Errorf("name is required")
 			}
 			// A region that already exists (e.g. the first join token expired) is not an
-			// error: fall through and mint a fresh token for it.
-			existed := false
-			if _, err := cp.Post(ctx, "/v1/regions", map[string]any{"name": name}); err != nil {
-				if !strings.Contains(err.Error(), " 409 ") {
-					return nil, fmt.Errorf("register region: %w", err)
-				}
-				existed = true
-			}
-			raw, err := cp.Post(ctx, "/v1/regions/"+name+"/join-tokens", map[string]any{})
+			// error: a fresh token is minted for it.
+			existed, token, expires, err := registerRegion(ctx, cp, name)
 			if err != nil {
-				return nil, fmt.Errorf("mint join token: %w", err)
+				return nil, err
 			}
-			var tok struct {
-				Token     string `json:"token"`
-				ExpiresAt string `json:"expires_at"`
-			}
-			_ = json.Unmarshal(raw, &tok)
+			tok := struct{ Token, ExpiresAt string }{token, expires}
 			joinCmd := "curl -fsSL https://raw.githubusercontent.com/hasangenc0/bordo/master/install-node.sh | \\\n" +
 				"  BORDO_CP_URL=<control-plane-url-reachable-from-the-machine> \\\n" +
 				"  BORDO_JOIN_TOKEN=" + tok.Token + " sh"
@@ -132,7 +119,7 @@ func regionSetHostTool(cp *CPClient) *Tool {
 			if name == "" {
 				return nil, fmt.Errorf("name is required")
 			}
-			return cp.Post(ctx, "/v1/regions/"+name+"/public-host", map[string]any{"public_host": host})
+			return setRegionHost(ctx, cp, name, host)
 		},
 	}
 }

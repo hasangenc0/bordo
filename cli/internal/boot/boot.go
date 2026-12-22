@@ -51,6 +51,7 @@ type Config struct {
 	LLMProvider        string `json:"llm_provider,omitempty"`         // deepseek | anthropic
 	LLMKey             string `json:"llm_key,omitempty"`              // secret
 	CloudflareAPIToken string `json:"cloudflare_api_token,omitempty"` // secret: lets the agent publish domains
+	HCloudToken        string `json:"hcloud_token,omitempty"`         // secret: lets the agent create region machines on Hetzner
 	CLIVersion         string `json:"cli_version,omitempty"`          // bordo CLI release to install, e.g. v0.4.1
 }
 
@@ -95,6 +96,9 @@ func (c Config) Validate() error {
 	if c.CloudflareAPIToken != "" && !secretRE.MatchString(c.CloudflareAPIToken) {
 		return errors.New("boot config: cloudflare_api_token has characters or a length that is not allowed")
 	}
+	if c.HCloudToken != "" && !secretRE.MatchString(c.HCloudToken) {
+		return errors.New("boot config: hcloud_token has characters or a length that is not allowed")
+	}
 	if c.CLIVersion != "" && !versionRE.MatchString(c.CLIVersion) {
 		return fmt.Errorf("boot config: invalid cli_version %q", c.CLIVersion)
 	}
@@ -116,7 +120,7 @@ func validHostname(h string) error {
 // Secrets lists the non-empty secret values, for scrubbing text that might contain them.
 func (c Config) Secrets() []string {
 	var out []string
-	for _, s := range []string{c.TunnelToken, c.LLMKey, c.CloudflareAPIToken} {
+	for _, s := range []string{c.TunnelToken, c.LLMKey, c.CloudflareAPIToken, c.HCloudToken} {
 		if s != "" {
 			out = append(out, s)
 		}
@@ -193,7 +197,7 @@ func DescribeUserData(c Config) (string, error) {
 	}
 	red := c
 	red.Version = Version
-	for _, p := range []*string{&red.TunnelToken, &red.LLMKey, &red.CloudflareAPIToken} {
+	for _, p := range []*string{&red.TunnelToken, &red.LLMKey, &red.CloudflareAPIToken, &red.HCloudToken} {
 		if *p != "" {
 			*p = Redacted
 		}

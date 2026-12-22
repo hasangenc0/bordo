@@ -126,6 +126,7 @@ final class UserDataBuilderTests: XCTestCase {
         c.llmProvider = input["llm_provider"] as? String ?? ""
         c.llmKey = input["llm_key"] as? String ?? ""
         c.cloudflareAPIToken = input["cloudflare_api_token"] as? String ?? ""
+        c.hcloudToken = input["hcloud_token"] as? String ?? ""
         c.cliVersion = input["cli_version"] as? String ?? ""
         let wantBoot = try String(contentsOf: paths[1], encoding: .utf8).trimmingCharacters(in: .newlines)
         XCTAssertEqual(c.json(), wantBoot)

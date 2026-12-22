@@ -29,12 +29,13 @@ var secretPaths = map[string]string{
 	"DEEPSEEK_API_KEY":              "/agent",
 	"CLOUDFLARE_TUNNEL_TOKEN":       "/cloudflared",
 	"CLOUDFLARE_API_TOKEN":          "/cloudflare",
+	"HCLOUD_TOKEN":                  "/cloud",
 	"BORDO_CF_ACCESS_CLIENT_ID":     "/access",
 	"BORDO_CF_ACCESS_CLIENT_SECRET": "/access",
 }
 
 // secretFolders are created by 'secrets init', in order.
-var secretFolders = []string{"/shared", "/console", "/agent", "/cloudflared", "/access", "/cloudflare"}
+var secretFolders = []string{"/shared", "/console", "/agent", "/cloudflared", "/access", "/cloudflare", "/cloud"}
 
 // requiredSecrets must exist for the platform to start.
 var requiredSecrets = []string{"BORDO_INTERNAL_TOKEN", "BORDO_AGENT_TOKEN", "BORDO_CONSOLE_PASSWORD"}

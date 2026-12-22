@@ -39,6 +39,21 @@ final class FakeCloud: HTTPTransport, @unchecked Sendable {
     private(set) var secretsSeenInHeaders: [String] = []
     private var nextID: Int64 = 100
     private var fwDeleteAttempts: [Int64: Int] = [:]
+    /// Deleted servers keep showing up in label-selector lists for this many list calls.
+    var serverLingerLists = 0
+    private var lingering: [Int64: (server: [String: Any], left: Int)] = [:]
+    /// "METHOD host/path" keys that answer 404 (resource vanished between list and delete).
+    var notFoundOnce: Set<String> = []
+    /// Hetzner token seen on label-selector queries, for assertions.
+    private(set) var selectorQueries: [String] = []
+
+    private func matches(_ labels: [String: String], selector: String) -> Bool {
+        selector.split(separator: ",").allSatisfy { part in
+            let kv = part.split(separator: "=", maxSplits: 1).map(String.init)
+            return kv.count == 2 && labels[kv[0]] == kv[1]
+        }
+    }
+    private func labelsOf(_ o: [String: Any]) -> [String: String] { (o["labels"] as? [String: String]) ?? [:] }
 
     func count(_ prefix: String) -> Int { lock.lock(); defer { lock.unlock() }; return log.filter { $0.hasPrefix(prefix) }.count }
     var allRequestLog: [String] { lock.lock(); defer { lock.unlock() }; return log }
@@ -130,6 +145,19 @@ final class FakeCloud: HTTPTransport, @unchecked Sendable {
         guard hetznerTokenValid else { return hz(401, "unauthorized", "unable to authenticate") }
         let parts = path.replacingOccurrences(of: "/v1", with: "").split(separator: "/").map(String.init)
         switch (r.method, parts.first ?? "", parts.count) {
+        case ("GET", "servers", 1) where q["label_selector"] != nil:
+            let sel = q["label_selector"]!
+            selectorQueries.append(sel)
+            var found = servers.values.filter { matches(labelsOf($0), selector: sel) }
+            for (id, l) in lingering {
+                if l.left <= 0 { lingering.removeValue(forKey: id) }
+                else { lingering[id] = (l.server, l.left - 1); if matches(labelsOf(l.server), selector: sel) { found.append(l.server) } }
+            }
+            return json(200, ["servers": found.map(serverView), "meta": ["pagination": ["page": 1, "next_page": NSNull()]]])
+        case ("GET", "firewalls", 1) where q["label_selector"] != nil:
+            let sel = q["label_selector"]!
+            selectorQueries.append(sel)
+            return json(200, ["firewalls": firewalls.values.filter { matches(labelsOf($0), selector: sel) }])
         case ("GET", "servers", 1):
             let found = servers.values.filter { q["name"] == nil || ($0["name"] as? String) == q["name"] }
             return json(200, ["servers": Array(found).map(serverView)])
@@ -146,7 +174,9 @@ final class FakeCloud: HTTPTransport, @unchecked Sendable {
             guard let id = Int64(parts[1]), let s = servers[id] else { return hz(404, "not_found", "server not found") }
             return json(200, ["server": serverView(s)])
         case ("DELETE", "servers", 2):
-            guard let id = Int64(parts[1]), servers.removeValue(forKey: id) != nil else { return hz(404, "not_found") }
+            if notFoundOnce.contains("DELETE api.hetzner.cloud\(path)") { notFoundOnce.remove("DELETE api.hetzner.cloud\(path)"); if let id = Int64(parts[1]) { servers.removeValue(forKey: id) }; return hz(404, "not_found") }
+            guard let id = Int64(parts[1]), let gone = servers.removeValue(forKey: id) else { return hz(404, "not_found") }
+            if serverLingerLists > 0 { lingering[id] = (gone, serverLingerLists) }
             return json(200, ["action": [:]])
         case ("GET", "firewalls", 1):
             let found = firewalls.values.filter { q["name"] == nil || ($0["name"] as? String) == q["name"] }
@@ -186,6 +216,21 @@ final class FakeCloud: HTTPTransport, @unchecked Sendable {
     }
 
     // test-side helpers
+    @discardableResult
+    func addMachine(parent: String?, managedBy: String? = "bordo-app", extra: [String: String] = [:]) -> (server: Int64, firewall: Int64) {
+        lock.lock(); defer { lock.unlock() }
+        var labels = extra
+        if let managedBy { labels["managed-by"] = managedBy }
+        if let parent { labels["bordo-parent"] = parent }
+        let sid = nextID; nextID += 1
+        servers[sid] = ["id": sid, "name": "m\(sid)", "status": "running", "labels": labels]
+        let fid = nextID; nextID += 1
+        firewalls[fid] = ["id": fid, "name": "fw\(fid)", "labels": labels]
+        return (sid, fid)
+    }
+    func hasServer(_ id: Int64) -> Bool { lock.lock(); defer { lock.unlock() }; return servers[id] != nil }
+    func hasFirewall(_ id: Int64) -> Bool { lock.lock(); defer { lock.unlock() }; return firewalls[id] != nil }
+
     func removeServerBehindBack() { lock.lock(); servers.removeAll(); lock.unlock() }
 }
 

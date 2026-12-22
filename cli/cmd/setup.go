@@ -83,6 +83,8 @@ type setupOpts struct {
 	server      string
 	advanced    bool
 	deepSeekKey string
+	// llmProvider is "anthropic" when the agent takes its key from ANTHROPIC_API_KEY; empty means DeepSeek.
+	llmProvider string
 	setupToken  string
 	skipGithub  bool
 	// baseURL is the public address to record on the server; empty means the server URL.
@@ -97,6 +99,7 @@ type setupRequest struct {
 	SetupToken  string `json:"setup_token"`
 	AdminToken  string `json:"admin_token,omitempty"`
 	DeepSeekKey string `json:"deepseek_api_key"`
+	LLMProvider string `json:"llm_provider,omitempty"`
 	BaseURL     string `json:"base_url"`
 	LLMModel    string `json:"llm_model,omitempty"`
 	LLMURL      string `json:"llm_url,omitempty"`
@@ -174,6 +177,7 @@ func runSetup(ctx context.Context, o setupOpts) error {
 	req := setupRequest{
 		SetupToken:  setupToken,
 		DeepSeekKey: deepSeekKey,
+		LLMProvider: o.llmProvider,
 		BaseURL:     baseURL,
 		LLMModel:    llmModel,
 		LLMURL:      llmURL,

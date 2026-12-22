@@ -301,7 +301,7 @@ func TestSecretsReportsPresenceByNameOnly(t *testing.T) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.queries) != 6 {
+	if len(f.queries) != 7 {
 		t.Errorf("one list per folder: %v", f.queries)
 	}
 	for _, q := range f.queries {

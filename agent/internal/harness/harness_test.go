@@ -627,7 +627,7 @@ func TestSkillsLoadBuiltinAndUserAndOverride(t *testing.T) {
 func TestBuiltinBordoOpsKeepsTheOperationalRules(t *testing.T) {
 	s, _ := LoadSkills()
 	body := s.byName["bordo-ops"].Body
-	for _, must := range []string{"deploy_wait", "bordo github login", "code_merge_pr", "region_add"} {
+	for _, must := range []string{"deploy_wait", "bordo github login", "code_merge_pr", "region_add", "region_add_machine", "region_remove_machine"} {
 		if !strings.Contains(body, must) {
 			t.Errorf("bordo-ops lost %q", must)
 		}

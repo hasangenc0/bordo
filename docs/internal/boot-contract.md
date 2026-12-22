@@ -54,17 +54,18 @@ Compact JSON (no spaces or newlines, no trailing newline), UTF-8, keys in exactl
 key except `version` is omitted when empty.
 
 ```json
-{"version":1,"hostname":"agent.example.com","tunnel_token":"...","pair_hash":"<hex sha256>","llm_provider":"deepseek|anthropic","llm_key":"...","cloudflare_api_token":"...","cli_version":"v0.4.1"}
+{"version":1,"hostname":"agent.example.com","tunnel_token":"...","pair_hash":"<hex sha256>","llm_provider":"deepseek|anthropic","llm_key":"...","cloudflare_api_token":"...","hcloud_token":"...","cli_version":"v0.4.1"}
 ```
 
 | key | meaning |
 | --- | --- |
 | `version` | always `1`. A server refuses any other value. |
-| `hostname` | public hostname of the agent, lowercase, no scheme or port. Recorded as the server's base URL (`https://<hostname>`). |
+| `hostname` | public hostname of the agent, lowercase, no scheme or port. Recorded as the server's base URL (`https://<hostname>`) and written to `bordo.conf` as `BORDO_PUBLIC_HOSTNAME`, which the agent uses to give machines it adds a control-plane address. |
 | `tunnel_token` | Cloudflare Tunnel connector token. Stored as `CLOUDFLARE_TUNNEL_TOKEN`; turns on the compose `cloudflare` profile. |
 | `pair_hash` | lowercase hex SHA-256 of the normalised first pairing code (see section 5). Written to `bordo.conf` as `BORDO_PAIR_BOOTSTRAP_HASH`. |
 | `llm_provider` | `deepseek` or `anthropic`. Required when `llm_key` is set. |
 | `llm_key` | the provider's API key. With `anthropic` it is stored as `ANTHROPIC_API_KEY`; with `deepseek` it is given to first-run setup. |
+| `hcloud_token` | stored as `HCLOUD_TOKEN` so the agent can create region machines on Hetzner. Optional. |
 | `cloudflare_api_token` | stored as `CLOUDFLARE_API_TOKEN` so the agent's domain tools can publish apps. |
 | `cli_version` | bordo CLI release to install, e.g. `v0.4.1`. Empty installs the latest. |
 
@@ -110,18 +111,30 @@ All idempotent, so a failed run is fixed by running it again:
 
 1. Refuse the file when group or others can read it, or when `version` is not 1.
 2. Initialise the local secrets backend (`bordo secrets init --local`, which keeps existing values).
-3. Store `CLOUDFLARE_TUNNEL_TOKEN` and set `COMPOSE_PROFILES=cloudflare` (when `tunnel_token`); store
+2a. Install `bordo-metadata-guard.service` (best effort): one `iptables` rule in `DOCKER-USER` dropping
+   traffic to 169.254.169.254, so no container can read the user data from the metadata service. Done
+   before any container starts.
+3. Set `COMPOSE_PROFILES=supervisor` (`cloudflare,supervisor` when `tunnel_token`; the supervisor is what lets
+   the phone update the stack); store `CLOUDFLARE_TUNNEL_TOKEN`; store
    `CLOUDFLARE_API_TOKEN`; store `ANTHROPIC_API_KEY` (when the provider is `anthropic`); write
    `BORDO_PAIR_BOOTSTRAP_HASH` to `bordo.conf`.
 4. `bordo platform install` and `bordo platform up`.
 5. First-run setup with the LLM key (`bordo setup --skip-github`). Without `llm_key` this step is
    skipped and the phone finishes setup. With `anthropic`, the setup call carries an inert placeholder
    in the DeepSeek field, because the control plane requires one; the agent prefers `ANTHROPIC_API_KEY`.
-6. Overwrite and remove boot.json, then create `/var/lib/bordo/provisioned`.
+6. Overwrite and remove boot.json; then (best effort, only now) overwrite and remove cloud-init's copies of
+   the user data under `/var/lib/cloud/instances/*/` (`user-data.txt`, `user-data.txt.i`,
+   `cloud-config.txt`, vendor data, `obj.pkl`, `scripts/*`) and `/run/cloud-init/instance-data-sensitive.json`,
+   and replace every secret and the base64 of boot.json with asterisks in `/var/log/cloud-init.log`,
+   `/var/log/cloud-init-output.log` and `/var/log/bordo-bootstrap.log` (in place, same length, because
+   cloud-init may still hold them open). Links are never followed. Then create `/var/lib/bordo/provisioned`.
+   A failure in 2a or 6 is logged as a `warning:` and does not fail boot. The scrub also runs, without
+   knowing the secrets, when boot finds the marker already present.
 
 Progress goes to `/var/log/bordo-bootstrap.log`. A failure ends with a `bordo boot: FAILED` line, never
 contains a secret, and leaves boot.json in place so the run can be repeated.
 
-Note: the instance metadata service keeps serving the original user data after boot.json is deleted,
-which is why the app and CLI send only a hash of the pairing code, and why `llm_key` and the tokens
-should be treated as exposed to anything that runs on the server.
+Note: the instance metadata service keeps serving the original user data after boot.json is deleted and
+cannot be changed. Containers are blocked from it (2a); host processes and root are not. That is why the
+app and CLI send only a hash of the pairing code, and why `llm_key` and the tokens should be treated as
+exposed to anything that runs on the host outside a container.

@@ -90,6 +90,8 @@ services:
       - BORDO_SUPERVISOR_URL=http://bordo-supervisor:7404
       # Set once by 'bordo provision' so the first phone can pair without a shell on the server.
       - BORDO_PAIR_BOOTSTRAP_HASH=${BORDO_PAIR_BOOTSTRAP_HASH:-}
+      # The agent's own public hostname (set by 'bordo boot'); machines the agent adds join through it.
+      - BORDO_PUBLIC_HOSTNAME=${BORDO_PUBLIC_HOSTNAME:-}
     networks:
       - default
       - sandbox

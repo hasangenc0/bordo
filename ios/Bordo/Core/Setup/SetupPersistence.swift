@@ -30,6 +30,44 @@ struct SetupState: Codable, Equatable, Identifiable {
     var location: String?
     var serverCreatedAt: Date?
     var profileID: UUID?
+    /// Whether the server got the Hetzner token so the agent can add machines for apps. Saved states
+    /// from before this existed decode as true (the default the user is shown).
+    var allowMachines = true
+
+    private enum CodingKeys: String, CodingKey {
+        case id, hostname, subdomain, zoneID, zoneName, accountID, serverName, llmProvider, stage, tunnelID,
+             agentTokenID, agentTokenSkipped, firewallID, serverID, serverType, location, serverCreatedAt,
+             profileID, allowMachines
+    }
+
+    init(hostname: String, subdomain: String, zoneID: String, zoneName: String, accountID: String,
+         serverName: String, llmProvider: String) {
+        self.hostname = hostname; self.subdomain = subdomain; self.zoneID = zoneID; self.zoneName = zoneName
+        self.accountID = accountID; self.serverName = serverName; self.llmProvider = llmProvider
+    }
+
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        hostname = try c.decode(String.self, forKey: .hostname)
+        subdomain = try c.decode(String.self, forKey: .subdomain)
+        zoneID = try c.decode(String.self, forKey: .zoneID)
+        zoneName = try c.decode(String.self, forKey: .zoneName)
+        accountID = try c.decode(String.self, forKey: .accountID)
+        serverName = try c.decode(String.self, forKey: .serverName)
+        llmProvider = try c.decode(String.self, forKey: .llmProvider)
+        stage = try c.decodeIfPresent(SetupStage.self, forKey: .stage) ?? .planned
+        tunnelID = try c.decodeIfPresent(String.self, forKey: .tunnelID)
+        agentTokenID = try c.decodeIfPresent(String.self, forKey: .agentTokenID)
+        agentTokenSkipped = try c.decodeIfPresent(Bool.self, forKey: .agentTokenSkipped) ?? false
+        firewallID = try c.decodeIfPresent(Int64.self, forKey: .firewallID)
+        serverID = try c.decodeIfPresent(Int64.self, forKey: .serverID)
+        serverType = try c.decodeIfPresent(String.self, forKey: .serverType)
+        location = try c.decodeIfPresent(String.self, forKey: .location)
+        serverCreatedAt = try c.decodeIfPresent(Date.self, forKey: .serverCreatedAt)
+        profileID = try c.decodeIfPresent(UUID.self, forKey: .profileID)
+        allowMachines = try c.decodeIfPresent(Bool.self, forKey: .allowMachines) ?? true
+    }
 
     var firewallName: String { HetznerClient.firewallName(for: serverName) }
     var baseURL: URL { URL(string: "https://\(hostname)")! }

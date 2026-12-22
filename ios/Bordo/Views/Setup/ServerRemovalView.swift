@@ -42,6 +42,7 @@ struct ServerRemovalView<M: ServerRemovalModel>: View {
             Text("This permanently deletes:").foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 10) {
                 item("The server and everything stored on it")
+                item("Any machines Bordo added for your apps, and their firewalls")
                 item("Its firewall")
                 item("The private connection to it")
                 item("Its web address")

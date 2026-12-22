@@ -8,7 +8,10 @@ First launch walks you through it, and "Set up a new server" on the Servers scre
 to Cloudflare (OAuth, so the app never sees your password), pick a domain, paste a Hetzner project token and an LLM
 key. The app creates the Cloudflare tunnel and DNS record, creates the Hetzner server with a small cloud-config
 (`deploy/boot`) that installs Bordo, and pairs the phone with a one-time code over the tunnel. Removing a server
-from its settings deletes the server, firewall, tunnel and DNS record again. See `docs/guides/getting-started.md`.
+from its settings deletes the server, firewall, tunnel and DNS record again, plus any machines the agent added for
+apps (found by the Hetzner labels `managed-by=bordo-app` and `bordo-parent=<this server>`, servers first, then firewalls).
+The Hetzner step has a switch, on by default, that puts your Hetzner token in the server's boot data so the agent can
+add those machines (you approve each one); off omits it. The choice is saved in the resumable setup state. See `docs/guides/getting-started.md`.
 
 ## How it connects (SSH servers)
 
@@ -28,6 +31,10 @@ the web console's BFF does. Nothing new needs to be exposed on the server.
 ## Set up a server from the app
 
 The app can create a server for you (Cloudflare sign-in, Hetzner token, LLM key) and pair itself with it. This flow is new and not yet tested on a device; the terminal path (`bordo provision hetzner`) is the reference. See [getting-started](../docs/guides/getting-started.md) and the [security model](../docs/guides/security.md). The Cloudflare login returns through the page in [`deploy/oauth-bounce`](../deploy/oauth-bounce/README.md).
+
+## Updating a server from the phone
+
+Server tab, Connect, **Updates** shows the Bordo version on the server and whether a newer release exists. **Update now** asks the server's update helper (the supervisor) to pull the release and restart the stack part by part; it rolls back by itself if the new version does not start, and **Go back to the previous version** reverses a finished update. The app polls `/ops/update/status` over a fresh connection each time and treats failed polls as the agent restarting. Servers without the helper show a plain "not switched on" message. Only the phone can start an update: the agent has no tool for it. Code: `Core/UpdateLogic.swift`, `Models/UpdateModels.swift`, `Views/UpdatesSection.swift`.
 
 ## Build
 

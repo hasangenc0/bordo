@@ -16,8 +16,9 @@ const (
 	defaultStateDir   = "/var/lib/bordo"
 	provisionedMarker = "provisioned"
 
-	// bordod insists on a DeepSeek key at setup. With Anthropic as the provider the agent never uses
-	// it (ANTHROPIC_API_KEY wins), so setup is completed with this inert value.
+	// A bordod older than the llm_provider field insists on a DeepSeek key at setup. With Anthropic as
+	// the provider the agent never uses it (ANTHROPIC_API_KEY wins), so setup also sends this inert
+	// value; a current bordod recognises it, sees llm_provider, and stores no DeepSeek key at all.
 	anthropicSetupPlaceholder = "unused-anthropic-is-the-provider"
 )
 
@@ -57,6 +58,12 @@ type bootEnv struct {
 	platformInstall func() error
 	platformUp      func() error
 	setup           func(ctx context.Context, o setupOpts) error
+
+	// guardMetadata keeps containers away from the provider's metadata service; scrubTraces removes
+	// cloud-init's copies of the boot data. Both are best effort (a failure is logged, never fatal),
+	// and nil in tests that do not care.
+	guardMetadata func() error
+	scrubTraces   func(needles [][]byte) error
 }
 
 func defaultBootEnv(log io.Writer) bootEnv {
@@ -73,6 +80,10 @@ func defaultBootEnv(log io.Writer) bootEnv {
 		platformInstall: func() error { return runPlatformInstall(false, true) },
 		platformUp:      func() error { return runPlatformUp(false, true) },
 		setup:           runSetup,
+		guardMetadata:   func() error { return installMetadataGuard(defaultSystemdDir, systemctl) },
+		scrubTraces: func(needles [][]byte) error {
+			return scrubBootTraces(defaultTraceLocations(), needles)
+		},
 	}
 }
 
@@ -102,6 +113,9 @@ func runBoot(ctx context.Context, e bootEnv, cfgPath string) (err error) {
 		if fileExists(cfgPath) {
 			_ = shred(cfgPath) // a leftover copy of the secrets has no reason to stay
 		}
+		if e.scrubTraces != nil {
+			_ = e.scrubTraces(nil) // cloud-init's copies; no secrets are known on this path
+		}
 		return nil
 	}
 
@@ -122,17 +136,24 @@ func runBoot(ctx context.Context, e bootEnv, cfgPath string) (err error) {
 	if err = e.initSecrets(e.deployDir); err != nil {
 		return err
 	}
-	conf := map[string]string{}
+	// The supervisor is what lets the phone update the stack, so a phone-made server always has it.
+	conf := map[string]string{"COMPOSE_PROFILES": "supervisor"}
 	if c.TunnelToken != "" {
 		logf("storing the Cloudflare Tunnel token")
 		if err = e.setSecret(e.deployDir, "CLOUDFLARE_TUNNEL_TOKEN", c.TunnelToken); err != nil {
 			return err
 		}
-		conf["COMPOSE_PROFILES"] = "cloudflare"
+		conf["COMPOSE_PROFILES"] = "cloudflare,supervisor"
 	}
 	if c.CloudflareAPIToken != "" {
 		logf("storing the Cloudflare API token for the agent")
 		if err = e.setSecret(e.deployDir, "CLOUDFLARE_API_TOKEN", c.CloudflareAPIToken); err != nil {
+			return err
+		}
+	}
+	if c.HCloudToken != "" {
+		logf("storing the Hetzner token for the agent")
+		if err = e.setSecret(e.deployDir, "HCLOUD_TOKEN", c.HCloudToken); err != nil {
 			return err
 		}
 	}
@@ -145,10 +166,22 @@ func runBoot(ctx context.Context, e bootEnv, cfgPath string) (err error) {
 	if c.PairHash != "" {
 		conf["BORDO_PAIR_BOOTSTRAP_HASH"] = c.PairHash
 	}
+	if c.Hostname != "" {
+		// The agent needs its own public name to give new machines a control plane address.
+		conf["BORDO_PUBLIC_HOSTNAME"] = c.Hostname
+	}
 	if len(conf) > 0 {
 		step = "settings"
 		if err = e.mergeConf(confPath(e.deployDir), conf); err != nil {
 			return err
+		}
+	}
+
+	if e.guardMetadata != nil {
+		// Before any container exists, so nothing the agent runs can read the boot data from the
+		// provider's metadata service.
+		if gerr := e.guardMetadata(); gerr != nil {
+			logf("warning: could not block containers from the metadata service: %v", gerr)
 		}
 	}
 
@@ -167,6 +200,7 @@ func runBoot(ctx context.Context, e bootEnv, cfgPath string) (err error) {
 		so := setupOpts{server: "http://localhost:7401", skipGithub: true, deepSeekKey: c.LLMKey}
 		if c.LLMProvider == boot.ProviderAnthropic {
 			so.deepSeekKey = anthropicSetupPlaceholder
+			so.llmProvider = boot.ProviderAnthropic
 		}
 		if c.Hostname != "" {
 			so.baseURL = "https://" + c.Hostname
@@ -177,8 +211,15 @@ func runBoot(ctx context.Context, e bootEnv, cfgPath string) (err error) {
 	}
 
 	step = "cleanup"
+	raw, _ := os.ReadFile(cfgPath)
 	if err = shred(cfgPath); err != nil {
 		return fmt.Errorf("removing the boot configuration: %w", err)
+	}
+	if e.scrubTraces != nil {
+		canon, _ := c.Marshal()
+		if serr := e.scrubTraces(bootNeedles(secrets, raw, canon)); serr != nil {
+			logf("warning: could not remove every copy of the boot data: %v", serr)
+		}
 	}
 	if err = os.MkdirAll(e.stateDir, 0o755); err != nil {
 		return err

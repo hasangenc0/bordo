@@ -76,7 +76,9 @@ struct ServerSetupView<M: ServerSetupModel>: View {
         case .chooseDomain(let zones):
             DomainStep(zones: zones, preview: model.hostnamePreview) { zone, sub in model.chooseDomain(zone, subdomain: sub) }
         case .hetznerToken:
-            HetznerStep { await model.submitHetznerToken($0) }
+            HetznerStep(allowMachines: model.allowMachines, setAllowMachines: { model.setAllowMachines($0) }) {
+                await model.submitHetznerToken($0)
+            }
         case .llmKey:
             LLMStep { provider, key in await model.submitLLM(provider: provider, key: key) }
         case .provisioning(let p):
@@ -251,6 +253,8 @@ private struct DomainStep: View {
 }
 
 private struct HetznerStep: View {
+    let allowMachines: Bool
+    let setAllowMachines: (Bool) -> Void
     let submit: (String) async -> Void
     @State private var token = ""
     @State private var busy = false
@@ -271,6 +275,13 @@ private struct HetznerStep: View {
         }
         .card()
         SecretField(label: "Hetzner API token", text: $token)
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("Let Bordo add machines for your apps", isOn: Binding(get: { allowMachines }, set: setAllowMachines))
+                .font(.headline)
+            Text("Your Hetzner token is kept encrypted on your server, and Bordo asks you to approve each machine it creates. Machines cost money on your Hetzner account. If you turn this off, Bordo gives you a command to join a machine yourself instead.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        .card()
         PrimaryButton(title: "Continue", enabled: SetupLogic.canSubmitSecret(token), busy: busy) {
             busy = true
             Task { await submit(SetupLogic.sanitizeToken(token)); busy = false }

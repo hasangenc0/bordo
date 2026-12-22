@@ -31,6 +31,9 @@ final class FakeConnectAPI: ConnectAPI, @unchecked Sendable {
     var secretsFn: () throws -> OpsSecrets = { OpsSecrets(json: [:]) }
     var statusFn: () throws -> OpsStatus = { OpsStatus(json: [:]) }
     var restartFn: ([String]) throws -> Void = { _ in }
+    var updateStatusFn: () throws -> UpdateStatus = { UpdateStatus(json: [:]) }
+    var updateApplyFn: (String?) throws -> Void = { _ in }
+    var updateRollbackFn: () throws -> Void = {}
 
     private(set) var calls: [String] = []
     private let lock = NSLock()
@@ -52,6 +55,9 @@ final class FakeConnectAPI: ConnectAPI, @unchecked Sendable {
     }
     func opsSecrets() async throws -> OpsSecrets { rec("secrets"); return try secretsFn() }
     func opsStatus() async throws -> OpsStatus { rec("opsStatus"); return try statusFn() }
+    func updateStatus() async throws -> UpdateStatus { rec("updateStatus"); return try updateStatusFn() }
+    func updateApply(version: String?) async throws { rec("updateApply:\(version ?? "")"); try updateApplyFn(version) }
+    func updateRollback() async throws { rec("updateRollback"); try updateRollbackFn() }
     func opsRestart(_ services: [String]) async throws { rec("restart:\(services.joined(separator: ","))"); try restartFn(services) }
 }
 
@@ -535,5 +541,17 @@ final class ConnectSnapshotTests: XCTestCase {
             _ = host.view.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
         }
         try XCTUnwrap(img.pngData()).write(to: URL(fileURLWithPath: path))
+    }
+}
+
+final class LocalSecretsStatusTests: XCTestCase {
+    func testLocalBackendIsReportedAsConfiguredLocal() {
+        let s = OpsSecrets(json: JSON.parse(#"{"backend":"local","configured":true,"checked":true,"required":[{"name":"BORDO_AGENT_TOKEN","path":"/shared","present":true}],"optional":[]}"#)!)
+        XCTAssertTrue(s.isLocal); XCTAssertTrue(s.configured); XCTAssertTrue(s.missingRequired.isEmpty)
+    }
+
+    func testAnOlderAgentWithoutTheFieldIsNotLocal() {
+        let s = OpsSecrets(json: JSON.parse(#"{"configured":false}"#)!)
+        XCTAssertFalse(s.isLocal); XCTAssertEqual(s.backend, "")
     }
 }

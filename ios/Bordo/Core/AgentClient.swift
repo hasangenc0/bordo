@@ -69,10 +69,22 @@ final class AgentClient: @unchecked Sendable {
     }
 
     @discardableResult
-    func send(_ path: String, method: String = "GET", body: JSON? = nil) async throws -> JSON {
+    func send(_ path: String, method: String = "GET", body: JSON? = nil, fresh: Bool = false) async throws -> JSON {
         let (data, resp): (Data, URLResponse)
         do {
-            (data, resp) = try await session.data(for: request(path, method: method, body: body))
+            if fresh {
+                // Own cache-less session for this one call, so a connection that died with a restarting agent is never reused.
+                let cfg = URLSessionConfiguration.ephemeral
+                cfg.timeoutIntervalForRequest = 35
+                cfg.waitsForConnectivity = false
+                cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+                if Self.isLoopback(baseURL) { cfg.connectionProxyDictionary = [:] }
+                let s = URLSession(configuration: cfg)
+                defer { s.finishTasksAndInvalidate() }
+                (data, resp) = try await s.data(for: request(path, method: method, body: body))
+            } else {
+                (data, resp) = try await session.data(for: request(path, method: method, body: body))
+            }
         } catch let e as URLError where e.code == .cancelled {
             throw e
         } catch {
