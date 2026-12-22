@@ -324,6 +324,9 @@ func upgradeStack(dir string, force bool) error {
 	if err := requireConf(dir); err != nil {
 		return err
 	}
+	if err := enableSupervisorForBootServer(dir, os.Stdout); err != nil {
+		return fmt.Errorf("turning on the update helper: %w", err)
+	}
 	syncComposeFile(dir)
 	preflightDisk(os.Stdout)
 	warnLegacyEnv(os.Stdout, dir)
