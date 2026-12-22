@@ -57,35 +57,3 @@ struct RootView: View {
         }
     }
 }
-
-enum Theme {
-    /// Bordeaux red, after the name.
-    static let accent = Color(red: 0.55, green: 0.12, blue: 0.24)
-    static let accentLight = Color(red: 0.80, green: 0.27, blue: 0.40)
-    static let gradient = LinearGradient(colors: [accentLight, accent], startPoint: .topLeading, endPoint: .bottomTrailing)
-    static let radius: CGFloat = 16
-    static let background = Color(.systemGroupedBackground)
-    static let card = Color(.secondarySystemGroupedBackground)
-}
-
-extension View {
-    /// Rounded surface used for list rows and panels.
-    func card(padding: CGFloat = 14) -> some View {
-        self.padding(padding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-    }
-
-    /// A List row that looks like a floating card.
-    func cardRow() -> some View {
-        self.padding(14)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
-            .listRowSeparator(.hidden)
-            .listRowBackground(Color.clear)
-    }
-
-    func screenBackground() -> some View {
-        self.scrollContentBackground(.hidden).background(Theme.background)
-    }
-}

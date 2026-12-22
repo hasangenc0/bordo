@@ -189,7 +189,7 @@ private struct MDBlocks: View {
             }
         case .quote(let inner):
             HStack(alignment: .top, spacing: 10) {
-                RoundedRectangle(cornerRadius: 2).fill(Theme.accent.opacity(0.5)).frame(width: 3)
+                RoundedRectangle(cornerRadius: 2).fill(Theme.accent.opacity(0.7)).frame(width: 3)
                 MDBlocks(blocks: inner).foregroundStyle(.secondary)
             }
         case .code(let lang, let t):

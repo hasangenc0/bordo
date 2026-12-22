@@ -54,11 +54,11 @@ struct ToolCard: View {
                     switch tool.status {
                     case .running: ProgressView().controlSize(.small)
                     case .done: Image(systemName: Self.icon(tool.name)).foregroundStyle(Theme.accent).frame(width: 18)
-                    case .error: Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+                    case .error: Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.danger)
                     }
                     Text(title).font(.footnote.weight(.medium)).foregroundStyle(.primary).lineLimit(2).multilineTextAlignment(.leading)
                     Spacer(minLength: 0)
-                    if hasDetail { Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption2).foregroundStyle(.secondary) }
+                    if hasDetail { Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
                 }
             }
             .buttonStyle(.plain)
@@ -66,7 +66,7 @@ struct ToolCard: View {
             if tool.status == .running, tool.name == ResearchProgress.tool, !ResearchProgress.summary(tool).isEmpty {
                 Text(ResearchProgress.summary(tool)).font(.caption).foregroundStyle(.secondary)
             }
-            if tool.status == .error, !tool.error.isEmpty { Text(tool.error).font(.caption).foregroundStyle(.red) }
+            if tool.status == .error, !tool.error.isEmpty { Text(tool.error).font(.caption).foregroundStyle(Theme.danger) }
             if tool.status == .done, Self.alwaysOpen.contains(tool.name) { rich }
             if open {
                 if tool.input.object?.isEmpty == false { CodeBlock(text: tool.input.pretty, title: "Input") }
@@ -76,7 +76,7 @@ struct ToolCard: View {
         .padding(.horizontal, 12).padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color(.separator).opacity(0.4), lineWidth: 0.5))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color(.separator).opacity(0.55), lineWidth: 0.5))
     }
 
     @ViewBuilder private var rich: some View {
@@ -123,7 +123,7 @@ struct DiffView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(diff.components(separatedBy: "\n").enumerated()), id: \.offset) { _, line in
                         Text(line.isEmpty ? " " : line)
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.system(.caption, design: .monospaced))
                             .foregroundStyle(color(line))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(background(line))
@@ -132,21 +132,21 @@ struct DiffView: View {
                 .fixedSize(horizontal: true, vertical: false)
             }
             .frame(maxHeight: 280)
-            if truncated { Text("Diff truncated").font(.caption2).foregroundStyle(.secondary) }
+            if truncated { Text("Diff truncated").font(.caption).foregroundStyle(.secondary) }
         }
         .padding(6)
         .background(Color(.tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func color(_ l: String) -> Color {
-        if l.hasPrefix("+") && !l.hasPrefix("+++") { return .green }
-        if l.hasPrefix("-") && !l.hasPrefix("---") { return .red }
-        if l.hasPrefix("@@") { return .blue }
+        if l.hasPrefix("+") && !l.hasPrefix("+++") { return Theme.success }
+        if l.hasPrefix("-") && !l.hasPrefix("---") { return Theme.danger }
+        if l.hasPrefix("@@") { return Theme.info }
         return .primary
     }
     private func background(_ l: String) -> Color {
-        if l.hasPrefix("+") && !l.hasPrefix("+++") { return .green.opacity(0.1) }
-        if l.hasPrefix("-") && !l.hasPrefix("---") { return .red.opacity(0.1) }
+        if l.hasPrefix("+") && !l.hasPrefix("+++") { return Theme.success.opacity(0.12) }
+        if l.hasPrefix("-") && !l.hasPrefix("---") { return Theme.danger.opacity(0.12) }
         return .clear
     }
 }

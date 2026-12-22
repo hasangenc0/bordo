@@ -27,7 +27,7 @@ struct ServerSetupView<M: ServerSetupModel>: View {
                     content
                     if let error = model.inputError {
                         Label(error, systemImage: "exclamationmark.circle")
-                            .font(.subheadline).foregroundStyle(.red)
+                            .font(.subheadline).foregroundStyle(Theme.danger)
                             .accessibilityLabel("Error: \(error)")
                     }
                 }
@@ -114,7 +114,7 @@ private struct PrimaryButton: View {
             HStack { if busy { ProgressView().tint(.white) }; Text(title).fontWeight(.semibold) }
                 .frame(maxWidth: .infinity, minHeight: 28)
         }
-        .buttonStyle(.borderedProminent).controlSize(.large)
+        .buttonStyle(.primary)
         .disabled(!enabled || busy)
         .accessibilityLabel(title)
         .accessibilityValue(busy ? "Working" : "")
@@ -133,7 +133,7 @@ private struct SecretField: View {
             Button {
                 if let s = UIPasteboard.general.string { text = SetupLogic.sanitizeToken(s) }
             } label: { Label("Paste", systemImage: "doc.on.clipboard") }
-                .buttonStyle(.bordered).controlSize(.small)
+                .buttonStyle(.softCompact)
                 .accessibilityLabel("Paste \(label) from clipboard")
         }
         .padding(12).background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -206,7 +206,7 @@ private struct DomainStep: View {
             Link(destination: URL(string: "https://dash.cloudflare.com/")!) {
                 Label("Add a domain on Cloudflare", systemImage: "arrow.up.right.square").frame(maxWidth: .infinity, minHeight: 28)
             }
-            .buttonStyle(.borderedProminent).controlSize(.large)
+            .buttonStyle(.primary)
         } else {
             StepHeader(icon: "network", title: "Pick your address", subtitle: "Choose the domain and a name for your server's web address.")
             VStack(spacing: 0) {
@@ -234,7 +234,7 @@ private struct DomainStep: View {
                     .padding(12).background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .accessibilityLabel("Server name for the address")
                 if let issue, selected != nil || subdomain.isEmpty {
-                    Text(issue.message).font(.footnote).foregroundStyle(.red)
+                    Text(issue.message).font(.footnote).foregroundStyle(Theme.danger)
                 } else if let address {
                     Label(address, systemImage: "link").font(.callout.weight(.medium)).foregroundStyle(Theme.accent)
                         .accessibilityLabel("Your address will be \(address)")
@@ -327,7 +327,7 @@ private struct DoneStep: View {
     let close: () -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Image(systemName: "checkmark.seal.fill").font(.system(size: 56)).foregroundStyle(.green).accessibilityHidden(true)
+            Image(systemName: "checkmark.seal.fill").font(.system(size: 56)).foregroundStyle(Theme.success).accessibilityHidden(true)
             Text("Your server is ready").font(.title.bold()).accessibilityAddTraits(.isHeader)
             Text("\(serverName) is up and only you can reach it. Say hello to your agent.").foregroundStyle(.secondary)
             PrimaryButton(title: "Open my server", action: close)
@@ -348,7 +348,7 @@ private struct FailedStep: View {
         Button(role: .destructive, action: cancel) {
             Text("Cancel and clean up").frame(maxWidth: .infinity, minHeight: 28)
         }
-        .buttonStyle(.bordered).controlSize(.large)
+        .buttonStyle(.soft)
         .accessibilityHint("Removes anything created so far")
     }
 }

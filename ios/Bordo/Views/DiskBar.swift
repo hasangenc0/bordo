@@ -11,13 +11,13 @@ struct DiskBar: View {
     }
 
     static func color(_ level: String) -> Color {
-        switch level { case "critical": return .red; case "warn": return .orange; default: return .green }
+        switch level { case "critical": return Theme.danger; case "warn": return Theme.warning; default: return Theme.success }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Label(label, systemImage: "internaldrive").font(.caption).foregroundStyle(.secondary)
+                Label(label, systemImage: "internaldrive").font(.footnote).foregroundStyle(.secondary)
                 Spacer()
                 if let d = disk {
                     Text("\(Int(d.usedPercent.rounded()))% used")
@@ -31,7 +31,7 @@ struct DiskBar: View {
                 ProgressView(value: min(max(d.usedPercent, 0), 100), total: 100)
                     .tint(Self.color(d.level))
                 Text("\(Self.human(d.freeBytes)) free of \(Self.human(d.totalBytes))")
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .accessibilityElement(children: .combine)

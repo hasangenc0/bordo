@@ -4,25 +4,65 @@ import UIKit
 struct StatusBadge: View {
     let status: String
 
-    static func color(_ status: String) -> Color {
+    static func tone(_ status: String) -> Tone {
         switch status.lowercased() {
-        case "running", "healthy", "success", "succeeded", "ready", "approved", "auto_approved": return .green
-        case "deploying", "building", "pending", "queued", "in_progress", "progressing": return .orange
-        case "failed", "error", "unhealthy", "rolled_back", "unreachable": return .red
-        default: return .gray
+        case "running", "healthy", "success", "succeeded", "ready", "approved", "auto_approved": return .success
+        case "deploying", "building", "pending", "queued", "in_progress", "progressing": return .warning
+        case "failed", "error", "unhealthy", "rolled_back", "unreachable", "not ready": return .danger
+        default: return .neutral
         }
     }
+    static func color(_ status: String) -> Color { tone(status).color }
 
     var body: some View {
-        let c = Self.color(status)
-        HStack(spacing: 5) {
-            Circle().fill(c).frame(width: 6, height: 6)
-            Text(status.isEmpty ? "unknown" : status.replacingOccurrences(of: "_", with: " "))
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(c)
+        let tone = Self.tone(status)
+        let label = status.isEmpty ? "unknown" : status.replacingOccurrences(of: "_", with: " ")
+        // A glyph as well as a colour, so the state reads without telling red from green.
+        Label(label, systemImage: tone.icon)
+            .labelStyle(BadgeLabelStyle())
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(tone.color)
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .background(tone.tint, in: Capsule())
+            .fixedSize()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Status: \(label)")
+    }
+}
+
+private struct BadgeLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.icon.font(.caption2)
+            configuration.title
         }
-        .padding(.horizontal, 9).padding(.vertical, 4)
-        .background(c.opacity(0.12), in: Capsule())
+    }
+}
+
+/// A one-line note with a tone: warnings, confirmations and errors that sit inside a screen.
+/// The text stays in the primary colour so it reads at full contrast; the tone lives in the glyph,
+/// the tint and the edge.
+struct Notice: View {
+    let tone: Tone
+    let message: String
+    var icon: String?
+    var retry: (() -> Void)?
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon ?? tone.icon).foregroundStyle(tone.color).font(.body).padding(.top, 1)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(message).font(.subheadline).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+                if let retry { Button("Try again", action: retry).buttonStyle(.softCompact) }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(tone.tint, in: RoundedRectangle(cornerRadius: Theme.radiusSmall, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusSmall, style: .continuous).strokeBorder(tone.color.opacity(0.35), lineWidth: 0.5))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -32,16 +72,14 @@ struct CopyButton: View {
 
     var body: some View {
         Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
             UIPasteboard.general.string = text
             copied = true
             Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
         } label: {
             Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                .font(.caption)
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
+        .buttonStyle(.softCompact)
+        .sensoryFeedback(.success, trigger: copied) { _, new in new }
     }
 }
 
@@ -52,7 +90,7 @@ struct CodeBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(title ?? "").font(.caption).foregroundStyle(.secondary)
+                Text(title ?? "").font(.footnote).foregroundStyle(.secondary)
                 Spacer()
                 CopyButton(text: text)
             }
@@ -64,28 +102,57 @@ struct CodeBlock: View {
             }
         }
         .padding(12)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: Theme.radiusSmall, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radiusSmall, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 0.5))
     }
 }
 
 struct ErrorBanner: View {
     let message: String
-    var body: some View {
-        Label(message, systemImage: "exclamationmark.triangle.fill")
-            .font(.footnote)
-            .foregroundStyle(.red)
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
+    var retry: (() -> Void)?
+    var body: some View { Notice(tone: .danger, message: message, retry: retry) }
 }
 
+/// Nothing here yet. Says what the thing is and offers the next step, instead of only a hint.
 struct EmptyStateView: View {
     let icon: String
     let title: String
     var hint: String = ""
+    var actionTitle: String?
+    var action: (() -> Void)?
+
     var body: some View {
-        ContentUnavailableView(title, systemImage: icon, description: hint.isEmpty ? nil : Text(hint))
+        ContentUnavailableView {
+            Label(title, systemImage: icon)
+        } description: {
+            if !hint.isEmpty { Text(hint) }
+        } actions: {
+            if let actionTitle, let action {
+                Button(actionTitle, action: action).buttonStyle(.primary).frame(maxWidth: 260)
+            }
+        }
+    }
+}
+
+/// Shown while a screen's first load is in flight, so an empty list is never mistaken for "nothing here".
+struct LoadingView: View {
+    var label = "Loading…"
+    var body: some View {
+        VStack(spacing: 12) {
+            ProgressView()
+            Text(label).font(.subheadline).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A short heading above a group of rows.
+struct SectionLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text).font(.footnote.weight(.semibold)).foregroundStyle(.secondary).textCase(nil)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -95,13 +162,15 @@ final class Loader<T>: ObservableObject {
     @Published private(set) var value: T?
     @Published private(set) var error: String?
     @Published private(set) var loading = false
+    /// True once the first attempt has finished, successfully or not.
+    @Published private(set) var hasLoaded = false
     private let fetch: () async throws -> T
 
     init(_ fetch: @escaping () async throws -> T) { self.fetch = fetch }
 
     func reload() async {
         loading = true
-        defer { loading = false }
+        defer { loading = false; hasLoaded = true }
         do { value = try await fetch(); error = nil }
         catch is CancellationError { }
         catch let e as URLError where e.code == .cancelled { }
@@ -127,5 +196,6 @@ struct Avatar: View {
             .foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(Theme.gradient, in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
+            .accessibilityHidden(true)
     }
 }

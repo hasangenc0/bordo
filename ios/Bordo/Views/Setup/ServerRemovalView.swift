@@ -37,7 +37,7 @@ struct ServerRemovalView<M: ServerRemovalModel>: View {
     @ViewBuilder private var content: some View {
         switch model.step {
         case .confirm:
-            Image(systemName: "trash").font(.largeTitle).foregroundStyle(.red).accessibilityHidden(true)
+            Image(systemName: "trash").font(.largeTitle).foregroundStyle(Theme.danger).accessibilityHidden(true)
             Text("Remove \(serverName)?").font(.title.bold()).accessibilityAddTraits(.isHeader)
             Text("This permanently deletes:").foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 10) {
@@ -52,12 +52,12 @@ struct ServerRemovalView<M: ServerRemovalModel>: View {
                 busy = true
                 Task { await model.remove(); busy = false }
             } label: { Text("Remove everything").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 28) }
-                .buttonStyle(.borderedProminent).tint(.red).controlSize(.large).disabled(busy)
+                .buttonStyle(.destructivePrimary).disabled(busy)
                 .accessibilityHint("Permanently deletes the server and its data")
         case .removing(let p):
             Text("Removing your server").font(.title.bold()).accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 12) {
-                ProgressView(value: min(max(p.fraction, 0), 1)).tint(.red).scaleEffect(y: 2)
+                ProgressView(value: min(max(p.fraction, 0), 1)).tint(Theme.danger).scaleEffect(y: 2)
                 Text(p.label).font(.headline)
             }
             .card()
@@ -65,28 +65,28 @@ struct ServerRemovalView<M: ServerRemovalModel>: View {
             .accessibilityLabel("\(p.label), \(SetupLogic.percentText(p.fraction)) done")
             Text("This usually takes a minute or two.").font(.subheadline).foregroundStyle(.secondary)
         case .done:
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 56)).foregroundStyle(.green).accessibilityHidden(true)
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 56)).foregroundStyle(Theme.success).accessibilityHidden(true)
             Text("Server removed").font(.title.bold()).accessibilityAddTraits(.isHeader)
             Text("Everything was deleted and you won't be billed for it any more.").foregroundStyle(.secondary)
             Button { close(true) } label: { Text("Done").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 28) }
-                .buttonStyle(.borderedProminent).controlSize(.large)
+                .buttonStyle(.primary)
         case .failed(let f):
-            Image(systemName: "exclamationmark.triangle").font(.largeTitle).foregroundStyle(.orange).accessibilityHidden(true)
+            Image(systemName: "exclamationmark.triangle").font(.largeTitle).foregroundStyle(Theme.warning).accessibilityHidden(true)
             Text(f.title).font(.title.bold()).accessibilityAddTraits(.isHeader)
             Text(f.message).foregroundStyle(.secondary)
             if f.canRetry {
                 Button { busy = true; Task { await model.remove(); busy = false } } label: {
                     Text("Try again").fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 28)
                 }
-                .buttonStyle(.borderedProminent).controlSize(.large).disabled(busy)
+                .buttonStyle(.primary).disabled(busy)
             }
-            Button("Close") { close(false) }.buttonStyle(.bordered).controlSize(.large)
+            Button("Close") { close(false) }.buttonStyle(.soft)
         }
     }
 
     private func item(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "xmark.circle").foregroundStyle(.red).accessibilityHidden(true)
+            Image(systemName: "xmark.circle").foregroundStyle(Theme.danger).accessibilityHidden(true)
             Text(text).fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)

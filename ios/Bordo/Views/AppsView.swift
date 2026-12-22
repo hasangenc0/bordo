@@ -14,7 +14,7 @@ struct AppsView: View {
     var body: some View {
         NavigationStack {
             List {
-                if let e = apps.error { ErrorBanner(message: e).listRowInsets(.init()) }
+                if let e = apps.error { ErrorBanner(message: e) { Task { await apps.reload() } }.plainRow() }
                 ForEach(apps.value ?? []) { p in
                     NavigationLink(value: p) {
                         HStack(spacing: 12) {
@@ -22,7 +22,7 @@ struct AppsView: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(p.name).font(.headline)
                                 Text([p.template, p.releaseRegion].filter { !$0.isEmpty }.joined(separator: " · ").nonEmpty ?? "Not deployed")
-                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                             }
                             Spacer(minLength: 8)
                             StatusBadge(status: p.releaseStatus.nonEmpty ?? "unknown")
@@ -30,18 +30,20 @@ struct AppsView: View {
                     }
                     .buttonStyle(.plain)
                     .cardRow()
-                    .swipeActions { Button { deploying = p } label: { Label("Deploy", systemImage: "paperplane") }.tint(Theme.accent) }
+                    .swipeActions { Button { deploying = p } label: { Label("Deploy", systemImage: "paperplane") }.tint(Theme.fillTop) }
+                    .contextMenu { Button { deploying = p } label: { Label("Deploy…", systemImage: "paperplane") } }
                 }
             }
             .listStyle(.plain).screenBackground()
             .overlay {
-                if (apps.value ?? []).isEmpty && apps.error == nil && !apps.loading {
-                    EmptyStateView(icon: "shippingbox", title: "No apps yet", hint: "Create one, or ask the agent: “create a java web service called hello-api”.")
+                if !apps.hasLoaded && apps.error == nil { LoadingView(label: "Loading apps…") }
+                else if (apps.value ?? []).isEmpty && apps.error == nil {
+                    EmptyStateView(icon: "shippingbox", title: "No apps yet", hint: "Start from a template or a GitHub repo, or ask the agent to create one for you.", actionTitle: "New app") { creating = true }
                 }
             }
             .navigationTitle("Apps")
             .navigationDestination(for: Project.self) { AppDetailView(client: client, project: $0) }
-            .toolbar { ToolbarItem(placement: .primaryAction) { Button { creating = true } label: { Image(systemName: "plus") } } }
+            .toolbar { ToolbarItem(placement: .primaryAction) { Button { creating = true } label: { Image(systemName: "plus") }.accessibilityLabel("New app") } }
             .refreshable { await apps.reload() }
             .task { await apps.poll(every: 10) }
             .sheet(isPresented: $creating) { NewAppView(client: client) { await apps.reload() } }
@@ -72,7 +74,7 @@ struct AppDetailView: View {
 
     var body: some View {
         List {
-            if let error { ErrorBanner(message: error).listRowInsets(.init()) }
+            if let error { ErrorBanner(message: error).plainRow() }
 
             Section {
                 LabeledContent("Template", value: project.template.nonEmpty ?? "—")
@@ -88,13 +90,13 @@ struct AppDetailView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(r.region).foregroundStyle(.primary)
-                                Text("\(r.imageTag) · \(r.strategy) · \(Dates.relative(r.createdAt))").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                Text("\(r.imageTag) · \(r.strategy) · \(Dates.relative(r.createdAt))").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                             }
                             Spacer()
                             StatusBadge(status: r.status)
                         }
                     }
-                    .swipeActions { Button { rollback = r } label: { Label("Roll back", systemImage: "arrow.uturn.backward") }.tint(.orange) }
+                    .swipeActions { Button { rollback = r } label: { Label("Roll back", systemImage: "arrow.uturn.backward") }.tint(Theme.warning) }
                 }
             }
 
@@ -107,7 +109,7 @@ struct AppDetailView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(b.imageTag.nonEmpty ?? b.id.prefix(8).description).foregroundStyle(.primary).lineLimit(1)
-                                Text(b.error.nonEmpty ?? Dates.relative(b.createdAt)).font(.caption).foregroundStyle(b.error.isEmpty ? Color.secondary : Color.red).lineLimit(2)
+                                Text(b.error.nonEmpty ?? Dates.relative(b.createdAt)).font(.footnote).foregroundStyle(b.error.isEmpty ? Color.secondary : Theme.danger).lineLimit(2)
                             }
                             Spacer()
                             StatusBadge(status: b.status)
@@ -215,7 +217,7 @@ struct DeployView: View {
                     }
                     if expose == "ingress" { TextField("Hostname", text: $host).textInputAutocapitalization(.never).autocorrectionDisabled() }
                 }
-                if let e = error ?? problem { Section { if error != nil { ErrorBanner(message: e) } else { Text(e).font(.footnote).foregroundStyle(.secondary) } } }
+                if let e = error ?? problem { Section { if error != nil { ErrorBanner(message: e) } else { Label(e, systemImage: "info.circle").font(.footnote).foregroundStyle(.secondary) } } }
             }
             .navigationTitle("Deploy \(project.name)")
             .navigationBarTitleDisplayMode(.inline)
@@ -229,6 +231,8 @@ struct DeployView: View {
                 regions = (try? await client.regions()) ?? []
                 builds = (try? await client.builds(project: project.id)) ?? []
                 if image.isEmpty { image = built.first?.imageTag ?? "" }
+                let healthy = regions.filter { $0.status == "healthy" }
+                if picked.isEmpty, healthy.count == 1 { picked = [healthy[0].name] }
             }
         }
     }
@@ -279,8 +283,17 @@ struct NewAppView: View {
                 } else {
                     Section("Repository") { TextField("https://github.com/owner/repo", text: $repo).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL) }
                 }
-                Section { TextField(source == .repo ? "Name (optional)" : "Name", text: $name).textInputAutocapitalization(.never).autocorrectionDisabled() } footer: {
-                    Text("Lowercase letters, digits and dashes.")
+                Section {
+                    TextField(source == .repo ? "Name (optional)" : "Name", text: $name).textInputAutocapitalization(.never).autocorrectionDisabled()
+                } footer: {
+                    if !name.isEmpty && !nameOK {
+                        Label("Use 3 to 40 lowercase letters, digits or dashes, starting with a letter.", systemImage: "exclamationmark.circle.fill").foregroundStyle(Theme.danger)
+                    } else {
+                        Text("Lowercase letters, digits and dashes.")
+                    }
+                }
+                if source == .repo, !repo.trimmed.isEmpty, !repoOK {
+                    Section { Label("That doesn't look like a GitHub repository address.", systemImage: "exclamationmark.circle.fill").font(.footnote).foregroundStyle(Theme.danger) }
                 }
                 if let error { Section { ErrorBanner(message: error) } }
             }

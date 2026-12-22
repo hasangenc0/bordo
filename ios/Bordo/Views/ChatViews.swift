@@ -10,6 +10,7 @@ struct ChatTab: View {
     @State private var newTitle = ""
     @State private var query = ""
     @State private var forkDraft: (id: String, text: String)?
+    @State private var deleting: ChatSession?
 
     init(client: AgentClient) {
         self.client = client
@@ -24,22 +25,24 @@ struct ChatTab: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
-                if let e = chats.error { ErrorBanner(message: e).listRowInsets(.init()) }
+                if let e = chats.error { ErrorBanner(message: e) { Task { await chats.reload() } }.plainRow() }
                 ForEach(sections) { section in
                     Section {
                         ForEach(section.chats) { c in row(c) }
                     } header: {
-                        Text(section.title)
-                            .font(.footnote.weight(.semibold)).foregroundStyle(.secondary).textCase(nil)
+                        SectionLabel(section.title)
                     }
                 }
             }
             .listStyle(.plain).screenBackground()
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search chats")
             .overlay {
-                if sections.isEmpty && chats.error == nil && !chats.loading {
+                if !chats.hasLoaded && chats.error == nil { LoadingView(label: "Loading chats…") }
+                else if sections.isEmpty && chats.error == nil {
                     if query.trimmed.isEmpty {
-                        EmptyStateView(icon: "bubble.left.and.bubble.right", title: "No chats yet", hint: "Start one with the compose button.")
+                        EmptyStateView(icon: "bubble.left.and.bubble.right", title: "No chats yet",
+                                       hint: "Ask the agent to create apps, deploy them or check on them.",
+                                       actionTitle: "Start a chat") { path = [""] }
                     } else {
                         ContentUnavailableView.search(text: query)
                     }
@@ -68,6 +71,10 @@ struct ChatTab: View {
                 }
                 Button("Cancel", role: .cancel) { renaming = nil }
             }
+            .confirmationDialog("Delete this chat?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                                titleVisibility: .visible, presenting: deleting) { c in
+                Button("Delete chat", role: .destructive) { delete(c) }
+            } message: { c in Text("“\(c.displayTitle)” and its messages will be removed. This can't be undone.") }
         }
         .onAppear { vm.onTurnDone = { Task { await chats.reload() } } }
         .onChange(of: router.pendingPrompt) { _, prompt in
@@ -92,12 +99,12 @@ struct ChatTab: View {
         .buttonStyle(.plain)
         .cardRow()
         .swipeActions {
-            Button(role: .destructive) { delete(c) } label: { Label("Delete", systemImage: "trash") }
-            Button { rename(c) } label: { Label("Rename", systemImage: "pencil") }.tint(.blue)
+            Button(role: .destructive) { deleting = c } label: { Label("Delete", systemImage: "trash") }
+            Button { rename(c) } label: { Label("Rename", systemImage: "pencil") }.tint(Theme.info)
         }
         .contextMenu {
             Button { rename(c) } label: { Label("Rename", systemImage: "pencil") }
-            Button(role: .destructive) { delete(c) } label: { Label("Delete", systemImage: "trash") }
+            Button(role: .destructive) { deleting = c } label: { Label("Delete", systemImage: "trash") }
         }
     }
 
@@ -189,7 +196,7 @@ struct ChatView: View {
                         Button { follow = true; scroll(proxy) } label: {
                             Image(systemName: "arrow.down")
                                 .font(.footnote.weight(.bold)).foregroundStyle(.primary)
-                                .frame(width: 36, height: 36)
+                                .frame(width: 44, height: 44)
                                 .background(.regularMaterial, in: Circle())
                                 .overlay(Circle().stroke(Color(.separator).opacity(0.5), lineWidth: 0.5))
                                 .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
@@ -233,7 +240,13 @@ struct ChatView: View {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 0) {
                     Text(title).font(.headline).lineLimit(1)
-                    if chatID != nil { Text(vm.connected ? "Connected" : "Connecting…").font(.caption2).foregroundStyle(vm.connected ? .green : .orange) }
+                    if chatID != nil {
+                        HStack(spacing: 4) {
+                            Circle().fill(vm.connected ? Theme.success : Theme.warning).frame(width: 6, height: 6)
+                            Text(vm.connected ? "Connected" : "Connecting…").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
@@ -290,7 +303,7 @@ struct ChatView: View {
                 .font(.system(size: 30, weight: .semibold)).foregroundStyle(.white)
                 .frame(width: 68, height: 68)
                 .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .shadow(color: Theme.accent.opacity(0.35), radius: 16, y: 8)
+                .shadow(color: Theme.fillBottom.opacity(0.35), radius: 16, y: 8)
             Text(Greeting.text(hour: Calendar.current.component(.hour, from: Date())))
                 .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
             Text("What do you want to build?").font(.title2.bold()).multilineTextAlignment(.center)
@@ -304,7 +317,8 @@ struct ChatView: View {
                     Task { await vm.send(text) }
                 } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: icon).foregroundStyle(Theme.accent).frame(width: 24)
+                        Image(systemName: icon).foregroundStyle(Theme.accent).frame(width: 28, height: 28)
+                            .background(Theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous)).accessibilityHidden(true)
                         Text(text).font(.subheadline).foregroundStyle(.primary).multilineTextAlignment(.leading)
                         Spacer(minLength: 0)
                     }
@@ -425,12 +439,13 @@ struct Composer: View {
                     onStop()
                 } label: {
                     Image(systemName: "stop.fill")
-                        .font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
+                        .font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
                         .background(AnyShapeStyle(Theme.gradient), in: Circle())
+                        .frame(width: Theme.minTap, height: Theme.minTap).contentShape(Rectangle())
                 }
                 .accessibilityLabel("Stop the agent")
-                .padding(.trailing, 6).padding(.bottom, 6)
+                .padding(.trailing, 2).padding(.bottom, 0)
             } else {
                 Button {
                     let t = draft
@@ -439,15 +454,16 @@ struct Composer: View {
                     onSend(t)
                 } label: {
                     Image(systemName: busy ? "ellipsis" : "arrow.up")
-                        .font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
-                        .background(canSend ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color(.systemGray3)), in: Circle())
+                        .font(.system(size: 15, weight: .bold)).foregroundStyle(canSend ? Color.white : Color.secondary)
+                        .frame(width: 36, height: 36)
+                        .background(canSend ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color(.tertiarySystemFill)), in: Circle())
                         .scaleEffect(canSend ? 1 : 0.92)
+                        .frame(width: Theme.minTap, height: Theme.minTap).contentShape(Rectangle())
                 }
                 .disabled(!canSend)
                 .accessibilityLabel("Send")
                 .animation(.snappy(duration: 0.18), value: canSend)
-                .padding(.trailing, 6).padding(.bottom, 6)
+                .padding(.trailing, 2)
             }
         }
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -503,12 +519,12 @@ struct MessageRow: View, Equatable {
             switch message.delivery {
             case .delivered: EmptyView()
             case .sending:
-                Text("Sending…").font(.caption2).foregroundStyle(.secondary)
+                Text("Sending…").font(.caption).foregroundStyle(.secondary)
             case .failed:
                 Button { actions?.retryDelivery(message) } label: {
-                    Label("Not delivered. Tap to retry", systemImage: "exclamationmark.circle").font(.caption2)
+                    Label("Not delivered. Tap to retry", systemImage: "exclamationmark.circle").font(.caption.weight(.medium))
                 }
-                .foregroundStyle(.red)
+                .foregroundStyle(Theme.danger)
             }
             }
         } else if message.isError {
@@ -517,7 +533,7 @@ struct MessageRow: View, Equatable {
             VStack(alignment: .leading, spacing: 6) {
                 MarkdownText(text: message.content)
                 if let usage = message.usage {
-                    Text(usage.summary).font(.caption2).foregroundStyle(.secondary)
+                    Text(usage.summary).font(.caption).foregroundStyle(.secondary)
                         .contextMenu { Text(usage.detail) }
                 }
                 if showActions { ReplyActions(text: message.content) }
@@ -538,7 +554,7 @@ struct ReplyActions: View {
     @State private var copied = false
 
     var body: some View {
-        HStack(spacing: 18) {
+        HStack(spacing: 0) {
             Button {
                 UIPasteboard.general.string = text
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -546,13 +562,14 @@ struct ReplyActions: View {
                 Task { try? await Task.sleep(for: .seconds(1.5)); withAnimation { copied = false } }
             } label: {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc").contentTransition(.symbolEffect(.replace))
+                    .frame(width: Theme.minTap, height: 36).contentShape(Rectangle())
             }
             .accessibilityLabel(copied ? "Copied" : "Copy reply")
-            ShareLink(item: text) { Image(systemName: "square.and.arrow.up") }
+            ShareLink(item: text) { Image(systemName: "square.and.arrow.up").frame(width: Theme.minTap, height: 36).contentShape(Rectangle()) }
                 .accessibilityLabel("Share reply")
         }
-        .font(.footnote).foregroundStyle(.secondary).buttonStyle(.plain)
-        .padding(.top, 2)
+        .font(.body).foregroundStyle(.secondary).buttonStyle(.plain)
+        .labelStyle(.iconOnly)
     }
 }
 
@@ -562,15 +579,16 @@ struct ApprovalCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Approval needed", systemImage: "hand.raised.fill").font(.subheadline.bold()).foregroundStyle(.orange)
+            Label("Approval needed", systemImage: "hand.raised.fill").font(.subheadline.bold()).foregroundStyle(Theme.warning)
             Text("\(action.kind.capitalized) \(action.target)").font(.body)
-            HStack {
-                Button("Approve") { Task { await vm.decide(action, approve: true) } }.buttonStyle(.borderedProminent)
-                Button("Reject", role: .destructive) { Task { await vm.decide(action, approve: false) } }.buttonStyle(.bordered)
+            HStack(spacing: 10) {
+                Button("Approve") { Haptics.tap(); Task { await vm.decide(action, approve: true) } }.buttonStyle(.primary)
+                Button("Reject") { Task { await vm.decide(action, approve: false) } }.buttonStyle(SoftButtonStyle(tone: .danger))
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        .background(Tone.warning.tint, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous).strokeBorder(Theme.warning.opacity(0.4), lineWidth: 0.5))
     }
 }

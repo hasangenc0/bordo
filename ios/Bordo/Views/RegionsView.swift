@@ -37,16 +37,13 @@ struct RegionsView: View {
     var body: some View {
         NavigationStack {
             List {
-                if let e = data.error { ErrorBanner(message: e).listRowInsets(.init()) }
+                if let e = data.error { ErrorBanner(message: e) { Task { await data.reload() } }.plainRow() }
                 Text("A region is a machine, or a small cluster, that runs your apps. Add one, run the command on it, and it appears here.")
                     .font(.footnote).foregroundStyle(.secondary)
                     .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 4, trailing: 20)).listRowSeparator(.hidden).listRowBackground(Color.clear)
                 if let notice = diskNotice() {
-                    Label(notice.text, systemImage: "externaldrive.badge.exclamationmark")
-                        .font(.footnote).foregroundStyle(notice.critical ? .red : .orange)
-                        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                        .background((notice.critical ? Color.red : Color.orange).opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
-                        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 4, trailing: 20)).listRowSeparator(.hidden).listRowBackground(Color.clear)
+                    Notice(tone: notice.critical ? .danger : .warning, message: notice.text, icon: "externaldrive.badge.exclamationmark")
+                        .plainRow()
                 }
                 if let d = data.value?.platformDisk {
                     DiskBar(disk: d, label: "Bordo server disk")
@@ -70,7 +67,7 @@ struct RegionsView: View {
                                         Image(systemName: "server.rack").font(.caption).foregroundStyle(.secondary)
                                         Text(n.name).font(.subheadline)
                                         Spacer()
-                                        if let hb = n.lastHeartbeat { Text(Dates.relative(hb)).font(.caption2).foregroundStyle(.secondary) }
+                                        if let hb = n.lastHeartbeat { Text(Dates.relative(hb)).font(.caption).foregroundStyle(.secondary) }
                                         StatusBadge(status: n.ready ? "ready" : "not ready")
                                     }
                                 }
@@ -78,13 +75,11 @@ struct RegionsView: View {
                         }
                         DiskBar(disk: v.disk, label: "Machine disk")
                         if !v.hint.isEmpty {
-                            Text(v.hint).font(.footnote).foregroundStyle(.red)
-                                .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                                .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                            Notice(tone: .danger, message: v.hint)
                         }
                         if v.region.status != "healthy" {
                             Button { joinFor = v.region.name } label: { Label("Get join command", systemImage: "terminal").font(.subheadline) }
-                                .buttonStyle(.bordered).controlSize(.small)
+                                .buttonStyle(.softCompact)
                         }
                         Divider()
                         if v.deployments.isEmpty {
@@ -105,9 +100,14 @@ struct RegionsView: View {
                 }
             }
             .listStyle(.plain).screenBackground()
-            .overlay { if (data.value?.views ?? []).isEmpty && data.error == nil && !data.loading { EmptyStateView(icon: "globe", title: "No regions yet", hint: "Add a region to get a place to deploy your apps.") } }
+            .overlay {
+                if !data.hasLoaded && data.error == nil { LoadingView(label: "Loading regions…") }
+                else if (data.value?.views ?? []).isEmpty && data.error == nil {
+                    EmptyStateView(icon: "globe", title: "No regions yet", hint: "A region is where your apps run. Add a machine to get started.", actionTitle: "Add a region") { adding = true }
+                }
+            }
             .navigationTitle("Regions")
-            .toolbar { ToolbarItem(placement: .primaryAction) { Button { adding = true } label: { Image(systemName: "plus") } } }
+            .toolbar { ToolbarItem(placement: .primaryAction) { Button { adding = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add region") } }
             .refreshable { await data.reload() }
             .task { await data.poll(every: 10) }
             .sheet(isPresented: $adding) { JoinRegionView(client: client, region: nil) { await data.reload() } }
@@ -166,7 +166,7 @@ struct JoinRegionView: View {
                 if let token {
                     Section("Join command") {
                         CodeBlock(text: joinCommand(token.value), title: "Run on the target machine")
-                        Text("Expires \(token.expires)").font(.caption).foregroundStyle(.secondary)
+                        Text("Expires \(token.expires)").font(.footnote).foregroundStyle(.secondary)
                     }
                 } else {
                     Section { Button { Task { await create() } } label: { HStack { Text(region == nil ? "Add region" : "Create join command"); if busy { Spacer(); ProgressView() } } }.disabled(!nameOK || busy) }

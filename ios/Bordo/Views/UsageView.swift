@@ -45,7 +45,7 @@ struct UsageHistoryView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.caption).foregroundStyle(.secondary)
             Text(value).font(.title2.weight(.semibold))
-            Text(sub.isEmpty ? " " : sub).font(.caption2).foregroundStyle(.secondary)
+            Text(sub.isEmpty ? " " : sub).font(.caption).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12).background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))

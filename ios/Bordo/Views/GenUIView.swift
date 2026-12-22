@@ -35,7 +35,7 @@ private struct GenUIContent: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color(.separator).opacity(0.5)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.hairline))
         .accessibilityElement(children: .contain)
     }
 }
@@ -43,11 +43,11 @@ private struct GenUIContent: View {
 enum GenUIStyle {
     static func color(_ s: GenUISpec.State) -> Color {
         switch s {
-        case .ok: return .green
-        case .warn: return .orange
-        case .error: return .red
-        case .info: return .blue
-        case .pending: return .gray
+        case .ok: return Theme.success
+        case .warn: return Theme.warning
+        case .error: return Theme.danger
+        case .info: return Theme.info
+        case .pending: return Theme.neutral
         }
     }
     static func icon(_ s: GenUISpec.State) -> String {
@@ -157,7 +157,7 @@ private struct GenUIComponent: View {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(Array(buttons.enumerated()), id: \.offset) { _, b in
                     Button(b.label) { confirming = b.send }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.softCompact)
                         .disabled(send == nil)
                 }
             }
@@ -171,7 +171,7 @@ private struct GenUIComponent: View {
             Link(destination: url) {
                 VStack(alignment: .leading, spacing: 1) {
                     Label(label, systemImage: "arrow.up.right.square").font(.subheadline)
-                    Text(url.host ?? "").font(.caption2).foregroundStyle(.secondary)
+                    Text(url.host ?? "").font(.caption).foregroundStyle(.secondary)
                 }
             }
         case .unsupported(let type):
