@@ -40,11 +40,23 @@ type StatusResponse struct {
 	Configured bool `json:"configured"`
 }
 
+// The LLM providers setup knows about.
+const (
+	ProviderDeepSeek  = "deepseek"
+	ProviderAnthropic = "anthropic"
+)
+
+// LegacyAnthropicPlaceholder is the inert DeepSeek key older CLIs sent when Anthropic was the provider.
+const LegacyAnthropicPlaceholder = "unused-anthropic-is-the-provider"
+
 // SetupRequest is the POST /setup body.
 type SetupRequest struct {
 	SetupToken  string `json:"setup_token"`
 	AdminToken  string `json:"admin_token,omitempty"` // auto-generated when empty
 	DeepSeekKey string `json:"deepseek_api_key"`
+	// LLMProvider is "deepseek" (the default) or "anthropic". With anthropic the agent takes its key
+	// from the ANTHROPIC_API_KEY secret, so no DeepSeek key is needed or stored.
+	LLMProvider string `json:"llm_provider,omitempty"`
 	BaseURL     string `json:"base_url"`
 	LLMModel    string `json:"llm_model,omitempty"`
 	LLMURL      string `json:"llm_url,omitempty"`
@@ -148,7 +160,22 @@ func (h *Handler) HandleConsoleSetup(w http.ResponseWriter, r *http.Request) {
 // holds h.mu and has already checked authorization and the configured state.
 // A non-empty message means failure, with the HTTP status to return.
 func (h *Handler) save(req SetupRequest) (SetupResponse, int, string) {
-	if req.DeepSeekKey == "" {
+	switch req.LLMProvider {
+	case "", ProviderDeepSeek, ProviderAnthropic:
+	default:
+		return SetupResponse{}, http.StatusBadRequest, "llm_provider must be deepseek or anthropic"
+	}
+	// Older CLIs completed an Anthropic setup by sending an inert stand-in as the DeepSeek key. It is
+	// recognised so it is never stored as if it were a real key.
+	if req.DeepSeekKey == LegacyAnthropicPlaceholder {
+		req.DeepSeekKey = ""
+		if req.LLMProvider == "" {
+			req.LLMProvider = ProviderAnthropic
+		}
+	}
+	if req.LLMProvider == ProviderAnthropic {
+		req.DeepSeekKey = ""
+	} else if req.DeepSeekKey == "" {
 		return SetupResponse{}, http.StatusBadRequest, "deepseek_api_key is required"
 	}
 
@@ -162,9 +189,11 @@ func (h *Handler) save(req SetupRequest) (SetupResponse, int, string) {
 	}
 
 	cfg := map[string]string{
-		settings.KeyAdminToken:  adminToken,
-		settings.KeyDeepSeekKey: req.DeepSeekKey,
-		settings.KeyBaseURL:     req.BaseURL,
+		settings.KeyAdminToken: adminToken,
+		settings.KeyBaseURL:    req.BaseURL,
+	}
+	if req.DeepSeekKey != "" {
+		cfg[settings.KeyDeepSeekKey] = req.DeepSeekKey
 	}
 	if req.LLMModel != "" {
 		cfg[settings.KeyLLMModel] = req.LLMModel

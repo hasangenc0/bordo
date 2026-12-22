@@ -16,8 +16,9 @@ const (
 	defaultStateDir   = "/var/lib/bordo"
 	provisionedMarker = "provisioned"
 
-	// bordod insists on a DeepSeek key at setup. With Anthropic as the provider the agent never uses
-	// it (ANTHROPIC_API_KEY wins), so setup is completed with this inert value.
+	// A bordod older than the llm_provider field insists on a DeepSeek key at setup. With Anthropic as
+	// the provider the agent never uses it (ANTHROPIC_API_KEY wins), so setup also sends this inert
+	// value; a current bordod recognises it, sees llm_provider, and stores no DeepSeek key at all.
 	anthropicSetupPlaceholder = "unused-anthropic-is-the-provider"
 )
 
@@ -178,6 +179,7 @@ func runBoot(ctx context.Context, e bootEnv, cfgPath string) (err error) {
 		so := setupOpts{server: "http://localhost:7401", skipGithub: true, deepSeekKey: c.LLMKey}
 		if c.LLMProvider == boot.ProviderAnthropic {
 			so.deepSeekKey = anthropicSetupPlaceholder
+			so.llmProvider = boot.ProviderAnthropic
 		}
 		if c.Hostname != "" {
 			so.baseURL = "https://" + c.Hostname
