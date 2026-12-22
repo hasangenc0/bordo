@@ -226,19 +226,20 @@ bordo build logs hello-service
 
 ---
 
-## 7. (Optional) Bootstrap a k3s region
+## 7. (Optional) Add a k3s region
 
-> Requires a Linux VM reachable by SSH with `sudo` access.
+Register the region and join a machine to it with a one-time token. Nothing SSHes in:
 
 ```bash
-bordo-fleet region add \
-  --name us-east-1 \
-  --host 203.0.113.42 \
-  --user ubuntu \
-  --key ~/.ssh/id_ed25519
+bordo region add us-east-1     # prints the one-line join command
 ```
 
-This SSHes into the VM, installs k3s, and registers the region with the control plane.
+Run the printed command as root on any Ubuntu machine. It installs k3s and joins the fleet. On a server
+made by the phone app, the agent does all of this for you ("add a machine in us-east"); see
+[regions and fleet](../concepts/regions-and-fleet.md).
+
+The older `bordo-fleet region add --host ... --key ...` path, which installs k3s over SSH, still exists
+for development but is not how Bordo adds machines.
 
 List regions:
 
