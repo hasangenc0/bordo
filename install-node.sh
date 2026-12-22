@@ -11,6 +11,7 @@
 # Env:
 #   BORDO_CP_URL      control-plane URL reachable from this VM (required)
 #   BORDO_JOIN_TOKEN  one-time token from `bordo region add` (required)
+#   BORDO_ALLOW_CONTAINER  set to 1 to run inside a container anyway (the script refuses by default)
 #   BORDO_VERSION     release tag to install (default: latest)
 #   BORDO_CF_ACCESS_CLIENT_ID / BORDO_CF_ACCESS_CLIENT_SECRET
 #                     Cloudflare Access service token, when the control plane is behind Access
@@ -21,6 +22,13 @@ BIN="bordo-node"
 
 : "${BORDO_CP_URL:?BORDO_CP_URL is required (control-plane URL reachable from this VM)}"
 : "${BORDO_JOIN_TOKEN:?BORDO_JOIN_TOKEN is required (run 'bordo region add' to mint one)}"
+
+# This installs k3s on the machine it runs on, so it must run in the machine's own shell. Inside a
+# container (such as the Bordo agent's sandbox) it would join the wrong thing, so refuse.
+if [ "${BORDO_ALLOW_CONTAINER:-}" != "1" ] && { [ -f /.dockerenv ] || grep -qaE 'docker|containerd|kubepods|lxc' /proc/1/cgroup 2>/dev/null; }; then
+  echo "This looks like a container, not the machine itself. Run this in the target machine's own shell (SSH or the Hetzner console). To override: BORDO_ALLOW_CONTAINER=1" >&2
+  exit 1
+fi
 
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
 if [ "$OS" != "linux" ]; then
