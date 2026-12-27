@@ -35,7 +35,7 @@ var readOnlyTools = map[string]bool{
 	"deploy_list": true, "deploy_status": true, "deploy_group_status": true, "deploy_logs": true, "deploy_wait": true,
 	"app_endpoints": true, "app_probe": true, "metrics_query": true, "logs_query": true,
 	"region_list": true, "region_health": true, "fleet_overview": true, "autodeploy_status": true,
-	"system_health": true, "code_read_file": true, "code_list_files": true, "code_search": true, "code_diff": true, "code_pr_status": true,
+	"system_health": true, "connections_status": true, "code_read_file": true, "code_list_files": true, "code_search": true, "code_diff": true, "code_pr_status": true,
 	// A read-only run may start sub-agents: they inherit its read-only limit (see spawnChild).
 	"agent_spawn": true, "agent_wait": true, "agent_status": true, "agent_list": true, "agent_stop": true,
 }
@@ -283,6 +283,10 @@ func (s *Server) execTool(r *run) harness.ExecFunc {
 			err := fmt.Errorf("%s is not allowed: this run is read-only", name)
 			r.emit(WSFrame{Type: "tool_result", ToolName: name, Error: err.Error()})
 			return nil, err
+		}
+		if msg := hostCommandGuard(name, input); msg != "" {
+			r.emit(WSFrame{Type: "tool_result", ToolName: name, Error: msg})
+			return nil, errors.New(msg)
 		}
 		if msg := bulkPushGuard(name, input); msg != "" {
 			r.emit(WSFrame{Type: "tool_result", ToolName: name, Error: msg})

@@ -63,6 +63,7 @@ func SystemPrompt(in PromptInfo) string {
 
 	b.WriteString("\n\n# Environment\n")
 	fmt.Fprintf(&b, "- Today is %s (UTC).\n", in.Now.UTC().Format("2006-01-02"))
+	b.WriteString("- You run inside Bordo, but your shell is a sandbox container. Its IP address, hostname, network and files are NOT the Bordo server\u2019s or any deploy machine\u2019s, so never report them as the server\u2019s (ifconfig, hostname, curl ifconfig.me from bash say nothing about the server). Never run installers or join commands for a machine in bash; use region_add_machine (creates and joins a Hetzner machine) or region_add (the user runs its join command on their own machine). Before you say a service (GitHub, Cloudflare, Hetzner) is or is not connected, or ask the user whether a token exists, call connections_status. A join token is a secret: show join_command to the user once and do not repeat it or mint extras unless it expired.\n")
 	if in.HasSandbox {
 		b.WriteString("- bash runs in an isolated sandbox container with internet access (no secrets, no private networks) inside this conversation's workspace directory. The workspace and its files persist between messages; processes started by a command stop when it returns. The file tools act on the same directory.\n")
 	} else {

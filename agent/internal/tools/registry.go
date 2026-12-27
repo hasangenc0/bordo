@@ -71,6 +71,7 @@ func NewBordoToolRegistry(cp *CPClient) *ToolRegistry {
 	r.Register(regionSetHostTool(cp))
 	r.Register(regionHealthTool(cp))
 	r.Register(fleetOverviewTool(cp))
+	r.Register(connectionsStatusTool(cp, cf, hc))
 
 	return r
 }
