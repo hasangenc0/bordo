@@ -42,3 +42,13 @@ func TestPromptSaysHowToPublishWorkspaceFiles(t *testing.T) {
 		}
 	}
 }
+
+// The agent should know the platform recipes without loading a skill first.
+func TestPromptTellsTheAgentWhatItCanDoOnThePlatform(t *testing.T) {
+	p := SystemPrompt(PromptInfo{Now: time.Now(), HasSandbox: true})
+	for _, want := range []string{"project_create", "deploy_wait", "region_add_machine", "domain_publish", "connections_status", "service_provision"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("system prompt does not mention %s", want)
+		}
+	}
+}
