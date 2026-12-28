@@ -35,7 +35,16 @@ final class SetupHarness {
 
     func coordinator() -> ServerSetupCoordinator { ServerSetupCoordinator(environment: env()) }
 
-    /// welcome -> ... -> llmKey, ready to provision.
+    /// welcome -> ... -> the Hetzner token, which starts creating the server.
+    /// welcome -> ... -> the Hetzner token step, nothing submitted yet.
+    func walkToToken(_ c: ServerSetupCoordinator, sub: String = "agent") async -> SetupZone? {
+        c.start()
+        await c.signInWithCloudflare()
+        guard case .chooseDomain(let zones) = c.step else { return nil }
+        c.chooseDomain(zones[0], subdomain: sub)
+        return zones[0]
+    }
+
     func walkToLLM(_ c: ServerSetupCoordinator, sub: String = "agent") async -> SetupZone? {
         c.start()
         await c.signInWithCloudflare()
@@ -64,10 +73,8 @@ final class ServerSetupFlowTests: XCTestCase {
         XCTAssertEqual(c.step, .hetznerToken)
 
         await c.submitHetznerToken("  HZ-TOKEN-123  ")
-        XCTAssertEqual(c.step, .llmKey)
         XCTAssertEqual(h.secrets.get(.hetznerToken, scope: nil), "HZ-TOKEN-123")
 
-        await c.submitLLM(provider: .anthropic, key: " sk-ant-KEY ")
         XCTAssertEqual(c.step, .done(serverName: "agent.example.com"))
 
         // tunnel + DNS, agent token, firewall (no inbound rules), one server
@@ -103,9 +110,8 @@ final class ServerSetupFlowTests: XCTestCase {
         let boot = String(decoding: Data(base64Encoded: bootB64)!, as: UTF8.self)
         let code = BootCode(code: String((0..<16).map { BootCode.alphabet[$0 % 31] }))
         XCTAssertTrue(boot.hasPrefix(#"{"version":1,"hostname":"agent.example.com","tunnel_token":"CONNECTOR-TOKEN-tun"#))
-        XCTAssertTrue(boot.contains(#""pair_hash":"\#(code.pairHash)","llm_provider":"anthropic","llm_key":"sk-ant-KEY","cloudflare_api_token":"AGENT-API-TOKEN-"#))
+        XCTAssertTrue(boot.contains(#""pair_hash":"\#(code.pairHash)","cloudflare_api_token":"AGENT-API-TOKEN-"#))
         XCTAssertTrue(boot.hasSuffix(#""cli_version":"v9.9.9"}"#))
-        XCTAssertFalse(userData.contains("sk-ant-KEY"))
 
         // pairing used the real field names and the code, then the profile was saved with the token
         XCTAssertEqual(h.cloud.pairBodies.count, 1)
@@ -118,7 +124,6 @@ final class ServerSetupFlowTests: XCTestCase {
 
         // throwaway secrets are gone; the Hetzner token stays for later removal
         let sid = h.states.all()[0].id.uuidString
-        XCTAssertNil(h.secrets.get(.llmKey, scope: sid))
         XCTAssertNil(h.secrets.get(.pairCode, scope: sid))
         XCTAssertEqual(h.states.all()[0].stage, .complete)
         XCTAssertEqual(h.states.all()[0].profileID, p.id)
@@ -173,13 +178,12 @@ final class ServerSetupFlowTests: XCTestCase {
         let c = h.coordinator()
         _ = await h.walkToLLM(c)
         XCTAssertNotNil(c.notice, "UI is told, non-fatally")
-        await c.submitLLM(provider: .deepseek, key: "ds-key")
         XCTAssertEqual(c.step, .done(serverName: "agent.example.com"))
         XCTAssertEqual(h.cloud.mintBodies.count, 0)
         let ud = h.cloud.createdServerBodies[0]["user_data"] as! String
         let boot = String(decoding: Data(base64Encoded: ud.components(separatedBy: "content: ")[1].components(separatedBy: "\n")[0])!, as: UTF8.self)
         XCTAssertFalse(boot.contains("cloudflare_api_token"))
-        XCTAssertTrue(boot.contains(#""llm_provider":"deepseek""#))
+        XCTAssertFalse(boot.contains("llm_key"), "no model key is asked for at setup")
     }
 
     func testUnknownScopeButMintRefusedFallsBack() async throws {
@@ -188,7 +192,6 @@ final class ServerSetupFlowTests: XCTestCase {
         let c = h.coordinator()
         _ = await h.walkToLLM(c)
         // FakeCloud decides 403 from oauthScope, which is empty here
-        await c.submitLLM(provider: .deepseek, key: "k")
         XCTAssertEqual(c.step, .done(serverName: "agent.example.com"))
         XCTAssertNotNil(c.notice)
     }
@@ -200,7 +203,6 @@ final class ServerSetupFlowTests: XCTestCase {
         h.cloud.unavailableLocations = ["fsn1", "nbg1"]
         let c = h.coordinator()
         _ = await h.walkToLLM(c)
-        await c.submitLLM(provider: .deepseek, key: "k")
         XCTAssertEqual(c.step, .done(serverName: "agent.example.com"))
         XCTAssertEqual(h.cloud.createdServerBodies.count, 1)
         XCTAssertEqual(h.cloud.createdServerBodies[0]["location"] as? String, "hel1")
@@ -212,7 +214,6 @@ final class ServerSetupFlowTests: XCTestCase {
         h.cloud.unavailableLocations = ["fsn1", "nbg1", "hel1"]
         let c = h.coordinator()
         _ = await h.walkToLLM(c)
-        await c.submitLLM(provider: .deepseek, key: "k")
         guard case .failed(let f) = c.step else { return XCTFail("\(c.step)") }
         XCTAssertEqual(f.title, "Hetzner problem")
         XCTAssertFalse(f.canRetry)
@@ -230,7 +231,6 @@ final class ServerSetupFlowTests: XCTestCase {
         h.cloud.limitExceeded = true
         let c = h.coordinator()
         _ = await h.walkToLLM(c)
-        await c.submitLLM(provider: .deepseek, key: "k")
         guard case .failed(let f) = c.step else { return XCTFail() }
         XCTAssertTrue(f.message.contains("limit"))
     }
@@ -242,7 +242,6 @@ final class ServerSetupFlowTests: XCTestCase {
         h.cloud.neverHealthy = true
         let c = h.coordinator()
         _ = await h.walkToLLM(c)
-        await c.submitLLM(provider: .deepseek, key: "k")
         guard case .failed(let f) = c.step else { return XCTFail("\(c.step)") }
         XCTAssertEqual(f.title, "The server did not come up")
         XCTAssertTrue(f.canRetry)
@@ -255,12 +254,19 @@ final class ServerSetupFlowTests: XCTestCase {
         XCTAssertEqual(h.cloud.count("POST api.hetzner.cloud/v1/firewalls"), 1)
     }
 
+    func testASleepingPhoneDoesNotUseUpTheHealthWait() async throws {
+        let h = SetupHarness()
+        h.cloud.sleepOnFirstProbe = 40 * 60   // the phone is locked for longer than the whole wait
+        let c = h.coordinator()
+        _ = await h.walkToLLM(c)
+        XCTAssertEqual(c.step, .done(serverName: "agent.example.com"), "the wait counts time spent waiting, not the wall clock")
+    }
+
     func testPairingFailureIsReportedAndRetryable() async throws {
         let h = SetupHarness()
         h.cloud.pairStatus = 429
         let c = h.coordinator()
         _ = await h.walkToLLM(c)
-        await c.submitLLM(provider: .deepseek, key: "k")
         guard case .failed(let f) = c.step else { return XCTFail("\(c.step)") }
         XCTAssertEqual(f.title, "Pairing failed")
         XCTAssertTrue(f.canRetry)
@@ -276,7 +282,6 @@ final class ServerSetupFlowTests: XCTestCase {
         h.cloud.pairStatus = 401
         let c = h.coordinator()
         _ = await h.walkToLLM(c)
-        await c.submitLLM(provider: .deepseek, key: "k")
         guard case .failed(let f) = c.step else { return XCTFail() }
         XCTAssertFalse(f.canRetry)
     }
@@ -289,7 +294,6 @@ final class ServerSetupFlowTests: XCTestCase {
         h.cloud.dropOnce = [key]
         let c1 = h.coordinator()
         _ = await h.walkToLLM(c1)
-        await c1.submitLLM(provider: .anthropic, key: "sk-KEY")
         guard case .failed = c1.step else { XCTFail("expected a failure at \(key), got \(c1.step)", file: file, line: line); return h }
 
         // "relaunch": a new coordinator reads the persisted record
@@ -338,10 +342,9 @@ final class ServerSetupFlowTests: XCTestCase {
         h.cloud.dropOnce = ["POST api.hetzner.cloud/v1/servers"]
         let c = h.coordinator()
         _ = await h.walkToLLM(c)
-        await c.submitLLM(provider: .anthropic, key: "sk-SECRETKEY")
         let enc = try JSONEncoder().encode(h.states.all())
         let text = String(decoding: enc, as: UTF8.self)
-        for s in ["sk-SECRETKEY", "CONNECTOR-TOKEN", "AGENT-API-TOKEN", "HZ-TOKEN-123", "cf-access", "cf-refresh"] {
+        for s in ["CONNECTOR-TOKEN", "AGENT-API-TOKEN", "HZ-TOKEN-123", "cf-access", "cf-refresh"] {
             XCTAssertFalse(text.contains(s), s)
         }
         XCTAssertNil(h.secrets.allValues.first { $0.contains("CONNECTOR") })
@@ -352,7 +355,6 @@ final class ServerSetupFlowTests: XCTestCase {
         h.cloud.neverHealthy = true
         let c = h.coordinator()
         _ = await h.walkToLLM(c)
-        await c.submitLLM(provider: .deepseek, key: "k")
         h.cloud.removeServerBehindBack()
         h.cloud.neverHealthy = false
         await c.retry()
@@ -379,10 +381,10 @@ final class ServerSetupFlowTests: XCTestCase {
     func testExpiredRefreshAsksToSignInAgainAndRetryResumes() async throws {
         let h = SetupHarness()
         let c = h.coordinator()
-        _ = await h.walkToLLM(c)
+        _ = await h.walkToToken(c)
         // Cloudflare ends the session before provisioning starts: expired, nothing to refresh with.
         h.cfTokens.save(CloudflareToken(accessToken: "x", refreshToken: nil, expiresAt: .distantPast, scope: "dns.write user-api-tokens.write"))
-        await c.submitLLM(provider: .deepseek, key: "k")
+        await c.submitHetznerToken("HZ-TOKEN-123")
         guard case .failed(let f) = c.step else { return XCTFail("\(c.step)") }
         XCTAssertEqual(f.title, "Cloudflare sign-in expired")
         XCTAssertTrue(f.canRetry)
@@ -401,7 +403,6 @@ final class ServerSetupFlowTests: XCTestCase {
         env1.sleep = { s in if polls.next() == 3 { throw CancellationError() }; cloud.advance(s) }
         let c1 = ServerSetupCoordinator(environment: env1)
         _ = await h.walkToLLM(c1)
-        await c1.submitLLM(provider: .deepseek, key: "k")
         guard case .provisioning = c1.step else { return XCTFail("\(c1.step)") }   // the "process" died mid-wait
         h.cloud.neverHealthy = false
         let c2 = h.coordinator()
@@ -417,7 +418,6 @@ final class ServerSetupFlowTests: XCTestCase {
         h.cloud.neverHealthy = true
         let c = h.coordinator()
         _ = await h.walkToLLM(c)
-        await c.submitLLM(provider: .deepseek, key: "k")
         guard case .failed = c.step else { return XCTFail() }
         let before = h.cloud.allRequestLog.count
         await c.cancel()
@@ -445,7 +445,6 @@ final class ServerSetupFlowTests: XCTestCase {
         h.cloud.dropOnce = ["POST api.hetzner.cloud/v1/firewalls"]
         let c = h.coordinator()
         _ = await h.walkToLLM(c)
-        await c.submitLLM(provider: .deepseek, key: "k")
         // pretend the create reached Hetzner but the app died before recording the firewall id
         var s = h.states.all()[0]
         s.firewallID = nil
@@ -461,7 +460,7 @@ final class ServerSetupFlowTests: XCTestCase {
     func testCancelBeforeAnythingWasCreatedJustResets() async throws {
         let h = SetupHarness()
         let c = h.coordinator()
-        _ = await h.walkToLLM(c)
+        _ = await h.walkToToken(c)
         await c.cancel()
         XCTAssertEqual(c.step, .welcome)
         XCTAssertEqual(h.cloud.count("DELETE"), 0)
@@ -473,7 +472,6 @@ final class ServerSetupFlowTests: XCTestCase {
         h.cloud.neverHealthy = true
         let c = h.coordinator()
         _ = await h.walkToLLM(c)
-        await c.submitLLM(provider: .deepseek, key: "k")
         h.cloud.dropOnce = ["DELETE api.cloudflare.com/client/v4/accounts/acct1/cfd_tunnel/tun100"]
         await c.cancel()
         guard case .failed(let f) = c.step else { return XCTFail("\(c.step)") }
@@ -491,14 +489,12 @@ final class ServerSetupFlowTests: XCTestCase {
         h.cloud.neverHealthy = true
         let c = h.coordinator()
         _ = await h.walkToLLM(c)
-        await c.submitLLM(provider: .anthropic, key: "sk-ant-TOPSECRET")
         guard case .failed(let f) = c.step else { return XCTFail() }
         let shown = [f.title, f.message, "\(f)", "\(c.step)", c.notice ?? "", c.inputError ?? ""].joined()
-        for s in ["sk-ant-TOPSECRET", "HZ-TOKEN-123", "CONNECTOR-TOKEN", "AGENT-API-TOKEN", "cf-access", "cf-refresh"] {
+        for s in ["HZ-TOKEN-123", "CONNECTOR-TOKEN", "AGENT-API-TOKEN", "cf-access", "cf-refresh"] {
             XCTAssertFalse(shown.contains(s), s)
         }
         XCTAssertFalse("\(h.cfTokens.load()!)".contains("cf-access"))
-        XCTAssertFalse("\(BootConfig(llmKey: "sk-ant-TOPSECRET"))".contains("TOPSECRET"))
     }
 
     func testScrubberRemovesSecretsFromMessages() {
@@ -512,7 +508,6 @@ final class ServerSetupFlowTests: XCTestCase {
         let h = SetupHarness()
         let c = h.coordinator()
         _ = await h.walkToLLM(c)
-        await c.submitLLM(provider: .deepseek, key: "k")
         XCTAssertTrue(h.cloud.secretsSeenInHeaders.allSatisfy { $0 == "Bearer HZ-TOKEN-123" })
         XCTAssertFalse(h.cloud.allRequestLog.contains { $0.contains("HZ-TOKEN") })
     }
@@ -525,7 +520,6 @@ final class ServerRemovalTests: XCTestCase {
     private func setUpServer(_ h: SetupHarness) async -> UUID {
         let c = h.coordinator()
         _ = await h.walkToLLM(c)
-        await c.submitLLM(provider: .deepseek, key: "k")
         return h.states.all()[0].profileID!
     }
 

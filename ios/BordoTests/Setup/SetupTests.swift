@@ -35,8 +35,7 @@ final class SetupLogicTests: XCTestCase {
         XCTAssertEqual(SetupLogic.stepNumber(.cloudflareSignIn), 1)
         XCTAssertEqual(SetupLogic.stepNumber(.chooseDomain(zones: [])), 2)
         XCTAssertEqual(SetupLogic.stepNumber(.hetznerToken), 3)
-        XCTAssertEqual(SetupLogic.stepNumber(.llmKey), 4)
-        XCTAssertEqual(SetupLogic.stepLabel(.provisioning(SetupProgress(label: "", fraction: 0))), "Step 5 of 5")
+        XCTAssertEqual(SetupLogic.stepLabel(.provisioning(SetupProgress(label: "", fraction: 0))), "Step 4 of 4")
         XCTAssertNil(SetupLogic.stepNumber(.done(serverName: "x")))
         XCTAssertNil(SetupLogic.stepLabel(.failed(SetupFailure(title: "", message: "", canRetry: false))))
     }
@@ -60,8 +59,6 @@ final class FakeSetupModelTests: XCTestCase {
         XCTAssertEqual(m.step, .hetznerToken)
         XCTAssertEqual(m.hostnamePreview, "agent.example.com")
         await m.submitHetznerToken("tok")
-        XCTAssertEqual(m.step, .llmKey)
-        await m.submitLLM(provider: .anthropic, key: "k")
         guard case .provisioning = m.step else { return XCTFail("expected provisioning") }
         m.advanceProvisioning(label: "Almost there", fraction: 0.9)
         XCTAssertEqual(m.step, .provisioning(SetupProgress(label: "Almost there", fraction: 0.9)))
@@ -81,14 +78,11 @@ final class FakeSetupModelTests: XCTestCase {
         XCTAssertEqual(m.calls, ["token:1", "retry"])
     }
 
-    func testSignInAndLLMFailures() async {
+    func testSignInFailure() async {
         let f = SetupFailure(title: "t", message: "m", canRetry: false)
         let a = FakeServerSetupModel(step: .cloudflareSignIn); a.failOnSignIn = f
         await a.signInWithCloudflare()
         XCTAssertEqual(a.step, .failed(f))
-        let b = FakeServerSetupModel(step: .llmKey); b.failOnLLM = f
-        await b.submitLLM(provider: .deepseek, key: "k")
-        XCTAssertEqual(b.step, .failed(f))
     }
 
     func testCancel() async {
@@ -107,12 +101,5 @@ final class FakeSetupModelTests: XCTestCase {
         await bad.remove()
         XCTAssertEqual(bad.step, .failed(f))
         XCTAssertEqual(bad.calls, ["remove"])
-    }
-
-    func testProviderCopy() {
-        for p in LLMProvider.allCases {
-            XCTAssertFalse(p.guidance.isEmpty)
-            XCTAssertEqual(p.keyURL.scheme, "https")
-        }
     }
 }

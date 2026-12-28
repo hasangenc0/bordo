@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// Drives "set up a Bordo server from the phone alone": Cloudflare sign-in, a Hetzner server created
 /// with a cloud-config that installs everything, then pairing this phone. Every provisioning step
@@ -28,6 +29,8 @@ final class ServerSetupCoordinator: ObservableObject, ServerSetupModel {
     private var retryAction: (@MainActor () async -> Void)?
     private var needsCloudflareSignIn = false
     private var secretsToScrub: [String] = []
+    /// The new server's address and this phone's token, kept in memory for the model login only.
+    private var paired: (url: URL, token: String)?
 
     init(environment: SetupEnvironment) {
         env = environment
@@ -112,25 +115,26 @@ final class ServerSetupCoordinator: ObservableObject, ServerSetupModel {
             try await HetznerClient(transport: env.transport, token: t).validateToken()
             env.secrets.set(t, .hetznerToken, scope: nil)
             inputError = nil
-            step = .llmKey
         } catch let e as HetznerError {
             inputError = e.localizedDescription
+            return
         } catch {
             inputError = "Could not reach Hetzner. Check your connection and try again."
+            return
         }
+        // No model question here: creating the server is the slow part, so it starts now. The model
+        // is connected on the last screen, once the server is up (see `modelLogin()`).
+        await beginProvisioning()
     }
 
-    func submitLLM(provider: LLMProvider, key: String) async {
-        let k = key.trimmed
-        guard !k.isEmpty else { inputError = "Paste your API key."; return }
+    private func beginProvisioning() async {
         guard let zone, let host = hostnamePreview, env.secrets.get(.hetznerToken, scope: nil) != nil else {
             fail(SetupError.missingSecret("setup details")); return
         }
         do {
             var s = SetupState(hostname: host, subdomain: subdomain, zoneID: zone.id, zoneName: zone.name,
-                               accountID: zone.accountID, serverName: Self.serverName(for: host), llmProvider: provider.rawValue)
+                               accountID: zone.accountID, serverName: Self.serverName(for: host), llmProvider: "")
             let scope = s.id.uuidString
-            env.secrets.set(k, .llmKey, scope: scope)
             env.secrets.set(try BootCode.generate(random: env.random).code, .pairCode, scope: scope)
             s.agentTokenSkipped = sensitiveGranted == false
             s.allowMachines = allowMachines
@@ -233,10 +237,10 @@ final class ServerSetupCoordinator: ObservableObject, ServerSetupModel {
         guard var s = state else { return }
         let scope = s.id.uuidString
         guard let hToken = env.secrets.get(.hetznerToken, scope: nil) else { throw SetupError.missingSecret("Hetzner token") }
-        guard let llmKey = env.secrets.get(.llmKey, scope: scope), let code = env.secrets.get(.pairCode, scope: scope) else {
+        guard let code = env.secrets.get(.pairCode, scope: scope) else {
             throw SetupError.missingSecret("setup details")
         }
-        secretsToScrub = [hToken, llmKey, code]
+        secretsToScrub = [hToken, code]
         let hetzner = HetznerClient(transport: env.transport, token: hToken)
 
         if needsCloudflareSignIn {
@@ -253,7 +257,7 @@ final class ServerSetupCoordinator: ObservableObject, ServerSetupModel {
         }
 
         if s.serverID == nil {
-            try await createCloudResources(hetzner: hetzner, llmKey: llmKey, code: code, hcloudToken: hToken)
+            try await createCloudResources(hetzner: hetzner, code: code, hcloudToken: hToken)
             s = state!
         }
 
@@ -278,12 +282,13 @@ final class ServerSetupCoordinator: ObservableObject, ServerSetupModel {
         secrets.agentToken = device.token
         env.profiles.saveProfile(profile, secrets: secrets)
         persist { $0.profileID = profile.id; $0.stage = .complete }
+        paired = (state!.baseURL, device.token)
         for k in [SetupSecretKey.llmKey, .pairCode, .agentToken] { env.secrets.set(nil, k, scope: scope) }
         step = .done(serverName: state!.hostname)
     }
 
     /// Tunnel, agent token, firewall and server, each skipped when already done.
-    private func createCloudResources(hetzner: HetznerClient, llmKey: String, code: String, hcloudToken: String) async throws {
+    private func createCloudResources(hetzner: HetznerClient, code: String, hcloudToken: String) async throws {
         guard let s0 = state else { return }
         let scope = s0.id.uuidString
 
@@ -338,7 +343,7 @@ final class ServerSetupCoordinator: ObservableObject, ServerSetupModel {
             return
         }
         let boot = BootConfig(hostname: s0.hostname, tunnelToken: tunnel.connectorToken, pairHash: BootCode.hash(code),
-                              llmProvider: s0.llmProvider, llmKey: llmKey, cloudflareAPIToken: agentToken,
+                              llmProvider: "", llmKey: "", cloudflareAPIToken: agentToken,
                               hcloudToken: s0.allowMachines ? hcloudToken : "",
                               cliVersion: env.cliVersion)
         let userData = try UserDataBuilder.build(boot, script: try env.script())
@@ -376,15 +381,34 @@ final class ServerSetupCoordinator: ObservableObject, ServerSetupModel {
         let probe = HealthProbe(transport: env.transport)
         let created = s.serverCreatedAt ?? env.now()
         let timeout = env.timing.healthTimeout
-        let deadline = env.now().addingTimeInterval(timeout)
+        // The patience is counted in the time this loop actually waited, not the wall clock. A locked
+        // phone suspends the app; the clock then runs on, and the first check after waking can fail
+        // while the network comes back. Measured on the wall clock that read as "ran out of time" for a
+        // server that was already up.
+        var waited: TimeInterval = 0
         while true {
             try Task.checkCancellation()
             let elapsed = max(env.now().timeIntervalSince(created), 0)
-            progress(Self.bootLabel(elapsed: elapsed), 0.25 + 0.65 * min(elapsed / timeout, 1))
+            progress(Self.bootLabel(elapsed: elapsed), 0.25 + 0.65 * min(max(elapsed, waited) / timeout, 1))
             if await probe.isUp(baseURL: s.baseURL) { return }
-            if env.now() >= deadline { throw SetupError.healthTimeout }
+            if waited >= timeout {
+                // A few last tries before giving up.
+                for _ in 0..<3 {
+                    try await env.sleep(env.timing.healthPollInterval)
+                    if await probe.isUp(baseURL: s.baseURL) { return }
+                }
+                throw SetupError.healthTimeout
+            }
             try await env.sleep(env.timing.healthPollInterval)
+            waited += env.timing.healthPollInterval
         }
+    }
+
+    /// A model login for the server that was just created, for the last screen. Nil before pairing.
+    func modelLogin() -> ModelLoginModel? {
+        guard let paired else { return nil }
+        let api = env.makeModelAPI(paired.url, paired.token)
+        return ModelLoginModel(api: api, open: { UIApplication.shared.open($0) })
     }
 
     /// There is no real signal from the server while it boots, so the label follows typical timing.
