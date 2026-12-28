@@ -79,6 +79,8 @@ type Server struct {
 	providerFromEnv bool // DEEPSEEK_API_KEY set in env — never override
 	provMu          sync.Mutex
 	provFetched     time.Time
+	orActive        bool   // an OpenRouter sign-in is in use (guarded by provMu)
+	or              orFlow // sign-ins waiting for OpenRouter to send the user back
 }
 
 // Run creates and starts the server, blocking until ctx is cancelled.
@@ -152,6 +154,7 @@ func Run(ctx context.Context, cfg Config) error {
 		s.integ = integ
 	}
 	s.initPairing()
+	s.initOpenRouter()
 	s.ops = newOps(s)
 	s.initSchedules(ctx)
 	s.initSelfcare(ctx)
@@ -204,6 +207,12 @@ func Run(ctx context.Context, cfg Config) error {
 	s.router.Post("/push/register", s.handlePushRegister)
 	s.router.Post("/push/test", s.handlePushTest)
 	s.router.Delete("/push/register", s.handlePushUnregister)
+
+	// Model provider: sign in with OpenRouter instead of pasting a key
+	s.router.Get("/llm/status", s.handleLLMStatus)
+	s.router.Post("/llm/openrouter/start", s.handleOpenRouterStart)
+	s.router.Get(orCallbackPath, s.handleOpenRouterCallback)
+	s.router.Delete("/llm/openrouter", s.handleOpenRouterDisconnect)
 
 	// Cloudflare connection, repaired from the phone app
 	s.router.Get("/cloudflare/status", s.handleCloudflareStatus)
@@ -559,6 +568,9 @@ func (s *Server) refreshModelProvider() {
 	}
 	s.provMu.Lock()
 	defer s.provMu.Unlock()
+	if s.orActive {
+		return // an OpenRouter sign-in outranks the control plane's key
+	}
 	if s.llm.Token != "" && time.Since(s.provFetched) < 30*time.Second {
 		return
 	}

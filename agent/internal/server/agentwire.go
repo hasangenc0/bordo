@@ -55,7 +55,7 @@ func bordoHome() string {
 // BORDO_LLM_PROVIDER=openai); otherwise the OpenAI-compatible endpoint (DeepSeek by default) from
 // the environment or 'bordo setup'. model overrides the model for sub-agents.
 func (s *Server) newProvider(model string) (harness.Provider, string) {
-	if key := os.Getenv("ANTHROPIC_API_KEY"); key != "" && os.Getenv("BORDO_LLM_PROVIDER") != "openai" {
+	if key := os.Getenv("ANTHROPIC_API_KEY"); key != "" && os.Getenv("BORDO_LLM_PROVIDER") != "openai" && !s.orIsActive() {
 		m := model
 		if m == "" {
 			m = os.Getenv("BORDO_ANTHROPIC_MODEL")

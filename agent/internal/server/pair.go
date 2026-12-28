@@ -51,7 +51,7 @@ func (s *Server) pairRoutes(r chi.Router) {
 func (s *Server) authMiddleware(agentToken string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if agentToken == "" || r.URL.Path == "/healthz" || r.URL.Path == "/pair/complete" {
+			if agentToken == "" || r.URL.Path == "/healthz" || r.URL.Path == "/pair/complete" || r.URL.Path == orCallbackPath {
 				next.ServeHTTP(w, r)
 				return
 			}

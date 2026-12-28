@@ -22,6 +22,9 @@ struct ConnectView: View {
         List {
             GitHubSection(api: api, mcp: mcp)
             MCPSection(api: api, model: mcp)
+            if let m = api as? any ModelLoginAPI {
+                ModelSection(api: m)
+            }
             if let cf = api as? any CloudflareReconnectAPI {
                 CloudflareSection(api: cf, fallbackHost: (api as? AgentClient).flatMap { $0.baseURL.host })
             }
@@ -30,6 +33,69 @@ struct ConnectView: View {
         }
         .navigationTitle("Connect")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: Model
+
+/// Which model the agent uses, and "Continue with OpenRouter" so nobody has to paste an API key.
+private struct ModelSection: View {
+    @StateObject private var model: ModelLoginModel
+    @Environment(\.openURL) private var openURL
+
+    init(api: any ModelLoginAPI) {
+        _model = StateObject(wrappedValue: ModelLoginModel(api: api, open: { UIApplication.shared.open($0) }))
+    }
+
+    var body: some View {
+        Section {
+            switch model.phase {
+            case .loading:
+                HStack { ProgressView(); Text("Checking the model…").foregroundStyle(.secondary) }
+            case .ready(let s):
+                row(s)
+            case .waiting:
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Finish signing in to OpenRouter in the browser. This updates by itself.").font(.footnote).foregroundStyle(.secondary)
+                }
+                Button("Cancel", role: .cancel) { model.cancel() }.font(.footnote)
+            case .failed(let message):
+                ErrorBanner(message: message).listRowInsets(.init())
+                Button("Try again") { Task { await model.load() } }
+            case .unsupported:
+                Text("Update this server first, then you can sign in to a model provider from here.").font(.footnote).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Model")
+        } footer: {
+            Text("OpenRouter gives you DeepSeek and other models with one sign-in, billed to your own OpenRouter account. Bordo never sees your password, and the key stays on your server.")
+        }
+        .task { await model.load() }
+    }
+
+    @ViewBuilder private func row(_ s: LLMStatus) -> some View {
+        switch s.provider {
+        case "openrouter":
+            Label("Signed in with OpenRouter", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.success)
+            if !s.model.isEmpty { Text(s.model).font(.footnote).foregroundStyle(.secondary) }
+            Button("Sign out of OpenRouter", role: .destructive) { Task { await model.disconnect() } }
+        case "anthropic", "api-key":
+            Label(s.provider == "anthropic" ? "Using an Anthropic API key" : "Using an API key", systemImage: "key.fill")
+            if !s.model.isEmpty { Text(s.model).font(.footnote).foregroundStyle(.secondary) }
+            signInButton(s, title: "Switch to OpenRouter")
+        default:
+            Label("No model connected", systemImage: "exclamationmark.triangle").foregroundStyle(Theme.warning)
+            signInButton(s, title: "Continue with OpenRouter")
+        }
+    }
+
+    @ViewBuilder private func signInButton(_ s: LLMStatus, title: String) -> some View {
+        if s.canSignIn {
+            Button(title) { Task { await model.signIn() } }
+        } else {
+            Text("Sign-in needs this server to have a public address. Paste an API key instead.").font(.footnote).foregroundStyle(.secondary)
+        }
     }
 }
 
