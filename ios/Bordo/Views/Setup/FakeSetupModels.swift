@@ -16,7 +16,6 @@ final class FakeServerSetupModel: ServerSetupModel {
     /// Set one of these to make the matching action end in a failure instead of moving on.
     var failOnSignIn: SetupFailure?
     var failOnToken: SetupFailure?
-    var failOnLLM: SetupFailure?
     /// What `retry()` does: move to this step (default: back to the token screen).
     var stepAfterRetry: SetupStep = .hetznerToken
     var serverName = "agent.example.com"
@@ -45,14 +44,10 @@ final class FakeServerSetupModel: ServerSetupModel {
 
     func submitHetznerToken(_ token: String) async {
         calls.append("token:\(token.count)")
-        step = failOnToken.map(SetupStep.failed) ?? .llmKey
+        step = failOnToken.map(SetupStep.failed) ?? .provisioning(SetupProgress(label: "Creating your server", fraction: 0.2))
     }
 
-    func submitLLM(provider: LLMProvider, key: String) async {
-        calls.append("llm:\(provider.rawValue):\(key.count)")
-        if let f = failOnLLM { step = .failed(f); return }
-        step = .provisioning(SetupProgress(label: "Creating your server", fraction: 0.2))
-    }
+    func modelLogin() -> ModelLoginModel? { nil }
 
     /// Test/preview helper to move provisioning along.
     func advanceProvisioning(label: String, fraction: Double) {

@@ -4,7 +4,6 @@ import Foundation
 
 struct SetupZone: Identifiable, Hashable { let id: String; let name: String; let accountID: String }
 
-enum LLMProvider: String, CaseIterable, Identifiable { case deepseek, anthropic; var id: String { rawValue } }
 
 struct SetupProgress: Equatable { var label: String; var fraction: Double }
 
@@ -15,7 +14,6 @@ enum SetupStep: Equatable {
     case cloudflareSignIn
     case chooseDomain(zones: [SetupZone])
     case hetznerToken
-    case llmKey
     case provisioning(SetupProgress)
     case done(serverName: String)
     case failed(SetupFailure)
@@ -32,8 +30,9 @@ enum SetupStep: Equatable {
     func start()                                     // welcome -> cloudflareSignIn
     func signInWithCloudflare() async               // runs ASWebAuthenticationSession (injectable presenter), then lists zones
     func chooseDomain(_ zone: SetupZone, subdomain: String)
-    func submitHetznerToken(_ token: String) async  // validates it, then -> llmKey
-    func submitLLM(provider: LLMProvider, key: String) async   // starts provisioning
+    func submitHetznerToken(_ token: String) async  // validates it, then starts creating the server
+    /// Signs the new server in to a model provider (OpenRouter). Nil until the server is paired.
+    func modelLogin() -> ModelLoginModel?
     func retry() async
     func cancel() async                              // removes anything created so far (tunnel+DNS, firewall, server)
 }

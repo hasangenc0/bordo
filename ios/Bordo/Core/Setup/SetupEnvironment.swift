@@ -26,6 +26,8 @@ struct SetupEnvironment {
     var serverTypes = [HetznerClient.defaultServerType]
     var locations = HetznerClient.fallbackLocations
     var timing = Timing()
+    /// How the app talks to the server it just created, for the model sign-in.
+    var makeModelAPI: @Sendable (URL, String) -> any ModelLoginAPI = { AgentClient(baseURL: $0, token: $1) }
 
     /// The wiring the app uses: real transports, Keychain, file state, the system sign-in sheet.
     @MainActor

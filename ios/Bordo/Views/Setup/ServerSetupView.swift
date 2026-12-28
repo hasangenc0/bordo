@@ -79,12 +79,10 @@ struct ServerSetupView<M: ServerSetupModel>: View {
             HetznerStep(allowMachines: model.allowMachines, setAllowMachines: { model.setAllowMachines($0) }) {
                 await model.submitHetznerToken($0)
             }
-        case .llmKey:
-            LLMStep { provider, key in await model.submitLLM(provider: provider, key: key) }
         case .provisioning(let p):
             ProvisioningStep(progress: p, hostname: model.hostnamePreview)
         case .done(let name):
-            DoneStep(serverName: name, close: close)
+            DoneStep(serverName: name, login: model.modelLogin(), close: close)
         case .failed(let f):
             FailedStep(failure: f, retry: { await model.retry() }, cancel: { cancelAndClose() })
         }
@@ -289,29 +287,6 @@ private struct HetznerStep: View {
     }
 }
 
-private struct LLMStep: View {
-    let submit: (LLMProvider, String) async -> Void
-    @State private var provider: LLMProvider = .deepseek
-    @State private var key = ""
-    @State private var busy = false
-    var body: some View {
-        StepHeader(icon: "sparkles", title: "Choose a model provider",
-                   subtitle: "Your server needs a key from the company whose model you want to chat with. You pay them directly for what you use.")
-        Picker("Provider", selection: $provider) {
-            ForEach(LLMProvider.allCases) { Text($0.title).tag($0) }
-        }
-        .pickerStyle(.segmented).accessibilityLabel("Model provider")
-        Text(provider.guidance).font(.subheadline).foregroundStyle(.secondary)
-        Link(destination: provider.keyURL) { Label("Get a \(provider.title) key", systemImage: "arrow.up.right.square") }
-            .font(.subheadline)
-        SecretField(label: "\(provider.title) API key", text: $key)
-        PrimaryButton(title: "Create my server", enabled: SetupLogic.canSubmitSecret(key), busy: busy) {
-            busy = true
-            Task { await submit(provider, SetupLogic.sanitizeToken(key)); busy = false }
-        }
-    }
-}
-
 private struct ProvisioningStep: View {
     let progress: SetupProgress
     let hostname: String?
@@ -335,13 +310,42 @@ private struct ProvisioningStep: View {
 
 private struct DoneStep: View {
     let serverName: String
+    let login: ModelLoginModel?
     let close: () -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Image(systemName: "checkmark.seal.fill").font(.system(size: 56)).foregroundStyle(Theme.success).accessibilityHidden(true)
             Text("Your server is ready").font(.title.bold()).accessibilityAddTraits(.isHeader)
-            Text("\(serverName) is up and only you can reach it. Say hello to your agent.").foregroundStyle(.secondary)
+            Text("\(serverName) is up and only you can reach it.").foregroundStyle(.secondary)
+            if let login { ModelStep(login: login, close: close) } else { PrimaryButton(title: "Open my server", action: close) }
+        }
+    }
+}
+
+/// The last step: connect a model. One button; the key is made on the user's OpenRouter account and
+/// stays on the server.
+private struct ModelStep: View {
+    @ObservedObject var login: ModelLoginModel
+    let close: () -> Void
+    var body: some View {
+        switch login.phase {
+        case .ready(let s) where s.provider != "none":
+            Label("Model connected", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.success)
             PrimaryButton(title: "Open my server", action: close)
+        case .waiting:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Finish signing in to OpenRouter in the browser. This updates by itself.").font(.subheadline).foregroundStyle(.secondary)
+            }
+            Button("Cancel") { login.cancel() }.font(.subheadline)
+        default:
+            Text("Last step: connect a model so your agent can answer. One sign-in to OpenRouter, billed to your own account.")
+                .foregroundStyle(.secondary)
+            if case .failed(let m) = login.phase { Text(m).font(.footnote).foregroundStyle(Theme.warning) }
+            PrimaryButton(title: "Continue with OpenRouter") { Task { await login.signIn() } }
+            Button(action: close) { Text("Not now").frame(maxWidth: .infinity, minHeight: 28) }
+                .buttonStyle(.soft)
+                .accessibilityHint("You can connect a model later from the Connect screen")
         }
     }
 }
@@ -373,7 +377,6 @@ private struct FailedStep: View {
 }
 #Preview("Domain empty") { ServerSetupView(model: FakeServerSetupModel(step: .chooseDomain(zones: [])), close: {}) }
 #Preview("Hetzner") { ServerSetupView(model: FakeServerSetupModel(step: .hetznerToken), close: {}) }
-#Preview("LLM") { ServerSetupView(model: FakeServerSetupModel(step: .llmKey), close: {}) }
 #Preview("Provisioning") { ServerSetupView(model: FakeServerSetupModel(step: .provisioning(SetupProgress(label: "Creating your server", fraction: 0.4))), close: {}) }
 #Preview("Done") { ServerSetupView(model: FakeServerSetupModel(step: .done(serverName: "agent.example.com")), close: {}) }
 #Preview("Failed") {

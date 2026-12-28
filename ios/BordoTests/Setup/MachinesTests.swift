@@ -17,7 +17,6 @@ final class MachinesTests: XCTestCase {
         let c = h.coordinator()
         c.setAllowMachines(allow)
         _ = await h.walkToLLM(c)
-        await c.submitLLM(provider: .deepseek, key: "k")
         return h.states.all()[0].profileID!
     }
 
@@ -28,7 +27,6 @@ final class MachinesTests: XCTestCase {
         let c = h.coordinator()
         XCTAssertTrue(c.allowMachines)
         _ = await h.walkToLLM(c)
-        await c.submitLLM(provider: .deepseek, key: "k")
         XCTAssertTrue(boot(h.cloud).contains(#""hcloud_token":"HZ-TOKEN-123""#))
         XCTAssertTrue(h.states.all()[0].allowMachines)
         XCTAssertFalse(h.states.all().map { "\($0)" }.joined().contains("HZ-TOKEN"))
@@ -49,7 +47,6 @@ final class MachinesTests: XCTestCase {
             let c1 = h.coordinator()
             c1.setAllowMachines(allow)
             _ = await h.walkToLLM(c1)
-            await c1.submitLLM(provider: .deepseek, key: "k")
             // the app was killed and the server vanished: a new coordinator re-creates it
             h.cloud.removeServerBehindBack()
             let c2 = h.coordinator()
@@ -188,7 +185,6 @@ final class MachinesTests: XCTestCase {
         h.cloud.firewallBusyCount = 0
         let c = h.coordinator()
         _ = await h.walkToLLM(c)
-        await c.submitLLM(provider: .deepseek, key: "k")
         let mine = h.cloud.addMachine(parent: parent)
         let other = h.cloud.addMachine(parent: "bordo-other-example-com")
         await c.cancel()

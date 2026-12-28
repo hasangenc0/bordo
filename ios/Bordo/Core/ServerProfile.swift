@@ -17,7 +17,7 @@ struct ServerProfile: Codable, Identifiable, Hashable {
     }
 
     var id = UUID()
-    var transport: Transport = .ssh
+    var transport: Transport = .https  // new servers are web addresses; old saved profiles still decode as SSH
     /// https transport: where the agent is published, e.g. https://agent.example.com
     var url = ""
     var name = ""

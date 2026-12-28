@@ -45,7 +45,7 @@ enum SetupLogic {
         raw.components(separatedBy: .whitespacesAndNewlines).joined()
     }
 
-    static let stepCount = 5
+    static let stepCount = 4
 
     /// 1-based position for the "Step n of 5" label; nil for screens that don't show one.
     static func stepNumber(_ step: SetupStep) -> Int? {
@@ -53,8 +53,7 @@ enum SetupLogic {
         case .cloudflareSignIn: return 1
         case .chooseDomain: return 2
         case .hetznerToken: return 3
-        case .llmKey: return 4
-        case .provisioning: return 5
+        case .provisioning: return 4
         case .welcome, .done, .failed: return nil
         }
     }
@@ -68,28 +67,5 @@ enum SetupLogic {
 
     static func percentText(_ fraction: Double) -> String {
         "\(Int((min(max(fraction, 0), 1) * 100).rounded()))%"
-    }
-}
-
-extension LLMProvider {
-    var title: String {
-        switch self {
-        case .deepseek: return "DeepSeek"
-        case .anthropic: return "Anthropic"
-        }
-    }
-
-    var guidance: String {
-        switch self {
-        case .deepseek: return "Low cost, a good place to start. Create a key in the DeepSeek platform."
-        case .anthropic: return "Higher quality, costs more. Create a key in the Anthropic console."
-        }
-    }
-
-    var keyURL: URL {
-        switch self {
-        case .deepseek: return URL(string: "https://platform.deepseek.com/api_keys")!
-        case .anthropic: return URL(string: "https://console.anthropic.com/settings/keys")!
-        }
     }
 }

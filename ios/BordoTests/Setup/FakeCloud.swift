@@ -18,6 +18,8 @@ final class FakeCloud: HTTPTransport, @unchecked Sendable {
     var limitExceeded = false
     var bootSeconds: TimeInterval = 100
     var neverHealthy = false
+    /// The phone slept: on the first health probe the clock jumps this far and that probe fails.
+    var sleepOnFirstProbe: TimeInterval = 0
     var pairStatus = 200
     var firewallBusyCount = 2
     var existingForeignDNS = false
@@ -204,6 +206,12 @@ final class FakeCloud: HTTPTransport, @unchecked Sendable {
 
     private func agent(host: String, _ r: HTTPRequest, path: String, body: [String: Any]) -> HTTPResponse {
         if path == "/healthz" {
+            if sleepOnFirstProbe > 0 {
+                let jump = sleepOnFirstProbe
+                sleepOnFirstProbe = 0
+                clock = clock.addingTimeInterval(jump)
+                return json(530, [:])
+            }
             let up = !neverHealthy && serverBornAt.values.contains { clock.timeIntervalSince($0) >= bootSeconds }
             return up ? json(200, ["ok": true]) : json(530, [:])
         }

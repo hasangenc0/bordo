@@ -52,7 +52,18 @@ struct ServersView: View {
                 }
             }
             .listStyle(.plain).screenBackground()
-            .overlay { if profiles.profiles.isEmpty { EmptyStateView(icon: "server.rack", title: "No servers yet", hint: "Tap Set up a new server and Bordo creates one for you in a few minutes. Already run a Bordo server? Connect to it here.", actionTitle: "Connect an existing server") { creating = true } } }
+            .overlay {
+                if profiles.profiles.isEmpty {
+                    // One way forward. Connecting a server you already run is a quiet link, not a second button.
+                    ContentUnavailableView {
+                        Label("No servers yet", systemImage: "server.rack")
+                    } description: {
+                        Text("Bordo creates a private server for you in a few minutes. Nothing to install.")
+                    } actions: {
+                        Button("I already have a Bordo server") { creating = true }.font(.subheadline)
+                    }
+                }
+            }
             .navigationTitle("Bordo")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) { Button { creating = true } label: { Image(systemName: "plus") }.accessibilityLabel("Add server") }
@@ -113,16 +124,6 @@ struct ServerEditView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    Picker("Connect over", selection: $profile.transport) {
-                        ForEach(ServerProfile.Transport.allCases) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented)
-                } footer: {
-                    Text(profile.transport == .https
-                         ? "Use this when the agent is published behind Cloudflare Access: no SSH and no open ports."
-                         : "Connects through an SSH tunnel to the machine that runs Bordo.")
-                }
-
                 if profile.transport == .https {
                     Section("Server") {
                         TextField("Name (optional)", text: $profile.name)
@@ -171,11 +172,21 @@ struct ServerEditView: View {
                     Text("This is BORDO_AGENT_TOKEN from the server's deploy .env. Paste it once; it is kept in the Keychain. Leave blank if the agent runs without one.")
                 }
 
-                if profile.transport == .ssh {
-                    Section("Advanced") {
+                // SSH is the old way in. Servers Bordo creates never need it, so it is tucked away.
+                Section {
+                    Toggle("Connect over SSH instead", isOn: Binding(
+                        get: { profile.transport == .ssh },
+                        set: { profile.transport = $0 ? .ssh : .https }))
+                    if profile.transport == .ssh {
                         TextField("Agent port on the server", text: $agentPortText).keyboardType(.numberPad)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                     }
+                } header: {
+                    Text("Advanced")
+                } footer: {
+                    Text(profile.transport == .ssh
+                         ? "Connects through an SSH tunnel to the machine that runs Bordo."
+                         : "Only for a server you run yourself that is reachable by SSH and not by a web address.")
                 }
 
                 if let message { Section { if isError { ErrorBanner(message: message) } else { Text(message).font(.footnote) } } }
