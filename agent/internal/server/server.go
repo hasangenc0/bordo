@@ -205,6 +205,11 @@ func Run(ctx context.Context, cfg Config) error {
 	s.router.Post("/push/test", s.handlePushTest)
 	s.router.Delete("/push/register", s.handlePushUnregister)
 
+	// Cloudflare connection, repaired from the phone app
+	s.router.Get("/cloudflare/status", s.handleCloudflareStatus)
+	s.router.Put("/cloudflare/token", s.handleCloudflareToken)
+	s.router.Delete("/cloudflare/token", s.handleCloudflareDisconnect)
+
 	s.router.Post("/approvals/{id}/approve", s.makeApprovalHandler("approve"))
 	s.router.Post("/approvals/{id}/reject", s.makeApprovalHandler("reject"))
 

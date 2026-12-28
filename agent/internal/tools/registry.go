@@ -7,6 +7,7 @@ import "os"
 func NewBordoToolRegistry(cp *CPClient) *ToolRegistry {
 	r := NewToolRegistry()
 	cf := newCFClient(os.Getenv("CLOUDFLARE_API_TOKEN"))
+	cf.stored = StoredCloudflareToken
 	hc := newHCClient(os.Getenv("HCLOUD_TOKEN"))
 
 	r.Register(PingTool())

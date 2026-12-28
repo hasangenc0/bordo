@@ -20,7 +20,7 @@ func connectionsStatusTool(cp *CPClient, cf *cfClient, hc *hcClient) *Tool {
 		Schema: map[string]any{"type": "object", "properties": map[string]any{}},
 		CallFn: func(ctx context.Context, _ map[string]any) (any, error) {
 			out := map[string]any{
-				"cloudflare": map[string]any{"connected": cf != nil && cf.token != "",
+				"cloudflare": map[string]any{"connected": cf.connected(), "source": CloudflareSource(),
 					"enables": "domain_publish, domain_list, region_add_machine's node route"},
 				"hetzner": map[string]any{"connected": hc != nil && hc.configured(),
 					"enables": "region_add_machine, region_remove_machine"},
