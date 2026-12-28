@@ -189,7 +189,7 @@ func (s *services) provision(ctx context.Context, p map[string]any) (any, error)
 		if kind == kindPostgres && s.neon.key == "" {
 			return nil, errors.New(neonMissingKey)
 		}
-		if kind == kindObject && s.cf.token == "" {
+		if kind == kindObject && !s.cf.connected() {
 			return nil, errors.New(cfMissingToken + " (object storage also needs Account > Workers R2 Storage > Edit and Account > API Tokens > Edit)")
 		}
 		rec = &serviceRecord{ID: newServiceID(), Kind: kind, Name: name, Created: time.Now().UTC().Format(time.RFC3339)}

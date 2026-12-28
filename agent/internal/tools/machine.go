@@ -160,7 +160,7 @@ func publicHostname(ctx context.Context, cf *cfClient) (string, error) {
 	if h := strings.TrimSpace(os.Getenv("BORDO_PUBLIC_HOSTNAME")); h != "" {
 		return validHostname(h)
 	}
-	if cf == nil || cf.token == "" {
+	if !cf.connected() {
 		return "", errors.New("the agent's public hostname is unknown: BORDO_PUBLIC_HOSTNAME is not set on this server and the Cloudflare connection that could reveal it is missing. " +
 			"Ask the user for the hostname (for example agent.example.com) and set BORDO_PUBLIC_HOSTNAME in the server's bordo.conf, then restart the agent")
 	}

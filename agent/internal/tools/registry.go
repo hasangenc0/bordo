@@ -7,6 +7,7 @@ import "os"
 func NewBordoToolRegistry(cp *CPClient) *ToolRegistry {
 	r := NewToolRegistry()
 	cf := newCFClient(os.Getenv("CLOUDFLARE_API_TOKEN"))
+	cf.stored = StoredCloudflareToken
 	hc := newHCClient(os.Getenv("HCLOUD_TOKEN"))
 
 	r.Register(PingTool())
@@ -71,6 +72,7 @@ func NewBordoToolRegistry(cp *CPClient) *ToolRegistry {
 	r.Register(regionSetHostTool(cp))
 	r.Register(regionHealthTool(cp))
 	r.Register(fleetOverviewTool(cp))
+	r.Register(connectionsStatusTool(cp, cf, hc))
 
 	return r
 }

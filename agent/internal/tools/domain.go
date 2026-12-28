@@ -25,9 +25,9 @@ const (
 	cfManagedComment = "managed by bordo"
 	// appOrigin is where the tunnel connector (a container) reaches apps on the same machine.
 	appOriginPrefix = "http://host.docker.internal:"
-	cfMissingToken  = "Cloudflare is not connected yet. Create an API token at dash.cloudflare.com/profile/api-tokens " +
-		"with the permissions Account > Cloudflare Tunnel > Edit, Zone > DNS > Edit and Zone > Zone > Read, " +
-		"then store it with: bordo secrets set CLOUDFLARE_API_TOKEN, and restart the agent"
+	cfMissingToken  = "Cloudflare is not connected to this server yet. Tell the user to open the Bordo app, go to this server's settings and tap " +
+		"Reconnect Cloudflare (it uses their Cloudflare login, nothing to copy). Without the app: create an API token at dash.cloudflare.com/profile/api-tokens " +
+		"with Account > Cloudflare Tunnel > Edit, Zone > DNS > Edit and Zone > Zone > Read, then run: bordo secrets set CLOUDFLARE_API_TOKEN"
 )
 
 var hostnameRE = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
@@ -37,7 +37,26 @@ type cfClient struct {
 	base  string
 	token string
 	hc    *http.Client
+	// stored, when set, supplies a token the phone app sent to this server (see StoreCloudflareToken).
+	// It wins over token so "Reconnect Cloudflare" fixes a missing or broken environment token.
+	stored func() string
 }
+
+// tok is the token to use now: the one the phone sent, else the one from the environment.
+func (c *cfClient) tok() string {
+	if c == nil {
+		return ""
+	}
+	if c.stored != nil {
+		if t := c.stored(); t != "" {
+			return t
+		}
+	}
+	return c.token
+}
+
+// connected reports whether any Cloudflare token is available. Nil-safe.
+func (c *cfClient) connected() bool { return c.tok() != "" }
 
 func newCFClient(token string) *cfClient {
 	return &cfClient{base: cfAPIBase, token: token, hc: &http.Client{Timeout: 20 * time.Second}}
@@ -45,7 +64,8 @@ func newCFClient(token string) *cfClient {
 
 // do calls the Cloudflare API and decodes the "result" field into out (when non-nil).
 func (c *cfClient) do(ctx context.Context, method, path string, body, out any) error {
-	if c.token == "" {
+	token := c.tok()
+	if token == "" {
 		return errors.New(cfMissingToken)
 	}
 	var rd io.Reader
@@ -57,7 +77,7 @@ func (c *cfClient) do(ctx context.Context, method, path string, body, out any) e
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", "Bearer "+token)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -475,7 +495,7 @@ func (c *cfClient) publishedApps(ctx context.Context) (map[int][]string, error) 
 // withPublicURLs adds "public_urls" to an app_endpoints response when Cloudflare is connected. It is
 // best effort: without a token, or when Cloudflare does not answer, the response is returned as is.
 func withPublicURLs(ctx context.Context, raw json.RawMessage, cf *cfClient) any {
-	if cf == nil || cf.token == "" {
+	if !cf.connected() {
 		return raw
 	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)

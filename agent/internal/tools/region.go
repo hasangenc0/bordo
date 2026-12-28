@@ -14,7 +14,7 @@ func joinControlPlaneURL(ctx context.Context, cf *cfClient) (cpURL, warning stri
 		return "", err.Error()
 	}
 	cpURL = "https://" + host
-	if cf == nil || cf.token == "" {
+	if !cf.connected() {
 		return cpURL, "The Cloudflare connection is missing, so the control plane's node route on the tunnel could not be checked. If the join fails with 'unauthorized', that route (^/fleet/ to http://bordod:7401) is missing."
 	}
 	if err := cf.ensureFleetRoute(ctx, host); err != nil {

@@ -22,11 +22,57 @@ struct ConnectView: View {
         List {
             GitHubSection(api: api, mcp: mcp)
             MCPSection(api: api, model: mcp)
+            if let cf = api as? any CloudflareReconnectAPI {
+                CloudflareSection(api: cf, fallbackHost: (api as? AgentClient).flatMap { $0.baseURL.host })
+            }
             UpdatesSection(api: api, afterAgentRestart: afterAgentRestart)
             ServicesSection(api: api, afterAgentRestart: afterAgentRestart)
         }
         .navigationTitle("Connect")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// MARK: Cloudflare
+
+/// Whether the server can manage its own domains and tunnel, and a button that repairs it with the
+/// Cloudflare login the app already has, so nothing has to be copied from a dashboard.
+private struct CloudflareSection: View {
+    @StateObject private var model: CloudflareReconnectModel
+    let fallbackHost: String?
+
+    init(api: any CloudflareReconnectAPI, fallbackHost: String?) {
+        _model = StateObject(wrappedValue: CloudflareReconnectModel(api: api))
+        self.fallbackHost = fallbackHost
+    }
+
+    var body: some View {
+        Section {
+            switch model.phase {
+            case .loading:
+                HStack { ProgressView(); Text("Checking Cloudflare…").foregroundStyle(.secondary) }
+            case .connected(let source):
+                Label("Cloudflare connected", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.success)
+                if source == "environment" { Text("Set when the server was installed.").font(.footnote).foregroundStyle(.secondary) }
+                Button("Reconnect Cloudflare") { Task { await model.reconnect(fallbackHost: fallbackHost) } }
+            case .notConnected:
+                Label("Cloudflare is not connected", systemImage: "exclamationmark.triangle").foregroundStyle(Theme.warning)
+                Text("The agent cannot put apps on a domain or open the server's tunnel routes yet.").font(.footnote).foregroundStyle(.secondary)
+                Button("Reconnect Cloudflare") { Task { await model.reconnect(fallbackHost: fallbackHost) } }
+            case .working:
+                HStack { ProgressView(); Text("Connecting…").foregroundStyle(.secondary) }
+            case .failed(let message):
+                ErrorBanner(message: message).listRowInsets(.init())
+                Button("Try again") { Task { await model.reconnect(fallbackHost: fallbackHost) } }
+            case .unsupported:
+                Text("Update this server first, then Cloudflare can be reconnected from here.").font(.footnote).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Cloudflare")
+        } footer: {
+            Text("Uses your Cloudflare sign-in to give the server a narrow token for its own domain and tunnel. It is sent once and not kept on this phone.")
+        }
+        .task { await model.load() }
     }
 }
 
