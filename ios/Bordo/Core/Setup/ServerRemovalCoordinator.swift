@@ -69,6 +69,15 @@ final class ServerRemovalCoordinator: ObservableObject, ServerRemovalModel {
         }
     }
 
+    /// Drops this phone's record of the server and its saved secrets. Nothing in the cloud is touched,
+    /// so the caller says so plainly before offering it.
+    func forgetOnThisPhone() {
+        guard let state = env.states.state(profileID: profileID) else { return }
+        let scope = state.id.uuidString
+        for k in [SetupSecretKey.llmKey, .pairCode, .agentToken] { env.secrets.set(nil, k, scope: scope) }
+        env.states.remove(id: state.id)
+    }
+
     private func fail(_ error: Error, secrets: [String]) {
         let (f, _) = SetupFailureMapper(scrubber: SecretScrubber(secrets: secrets)).map(error)
         step = .failed(SetupFailure(title: f.title, message: f.message, canRetry: true))

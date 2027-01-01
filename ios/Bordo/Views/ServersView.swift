@@ -6,6 +6,7 @@ struct ServersView: View {
     @EnvironmentObject var connection: ConnectionManager
     @State private var editing: ServerProfile?
     @State private var deleting: ServerProfile?
+    @State private var destroying: ServerProfile?
     @State private var creating = false
     @State private var settingUp = false
     @AppStorage("bordo.lastProfile") private var lastProfile = ""
@@ -40,14 +41,21 @@ struct ServersView: View {
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) { deleting = p } label: { Label("Delete", systemImage: "trash") }
                             Button { editing = p } label: { Label("Edit", systemImage: "pencil") }.tint(Theme.info)
+                            if p.createdBySetup {
+                                Button(role: .destructive) { destroying = p } label: { Label("Delete server", systemImage: "xmark.bin") }.tint(.orange)
+                            }
                         }
                         .contextMenu {
                             Button { editing = p } label: { Label("Edit", systemImage: "pencil") }
-                            Button(role: .destructive) { deleting = p } label: { Label("Delete", systemImage: "trash") }
+                            Button(role: .destructive) { deleting = p } label: { Label("Remove from this phone", systemImage: "trash") }
+                            if p.createdBySetup {
+                                Button(role: .destructive) { destroying = p } label: { Label("Delete the server and its cloud resources", systemImage: "xmark.bin") }
+                            }
                         }
                         .accessibilityHint("Connects to this server")
                         .accessibilityAction(named: "Edit") { editing = p }
                         .accessibilityAction(named: "Delete") { deleting = p }
+                        .accessibilityAction(named: "Delete server and cloud resources") { if p.createdBySetup { destroying = p } }
                     }
                 }
             }
@@ -77,6 +85,16 @@ struct ServersView: View {
                     .accessibilityHint("Creates a private server for you in about 5 minutes")
             }
             .fullScreenCover(isPresented: $settingUp) { SetupFlowHost { settingUp = false } }
+            // Deleting a server the setup made works without connecting to it, so a broken server can still be removed.
+            .fullScreenCover(item: $destroying) { p in
+                RemovalFlowHost(profile: p) { removed in
+                    destroying = nil
+                    if removed {
+                        if lastProfile == p.id.uuidString { lastProfile = "" }
+                        profiles.delete(p)
+                    }
+                }
+            }
             .sheet(item: $editing) { ServerEditView(profile: $0) }
             .confirmationDialog("Remove this server?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                                 titleVisibility: .visible, presenting: deleting) { p in
