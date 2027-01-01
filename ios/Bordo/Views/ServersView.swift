@@ -15,7 +15,8 @@ struct ServersView: View {
     var body: some View {
         NavigationStack {
             List {
-                if case .failed(let msg) = connection.state {
+                // The error belongs to a server that is still in the list; once it is removed the message goes too.
+                if case .failed(let msg) = connection.state, connection.profile.map({ c in profiles.profiles.contains { $0.id == c.id } }) ?? true {
                     ErrorBanner(message: msg).plainRow()
                 }
                 Group {
@@ -90,15 +91,14 @@ struct ServersView: View {
                 RemovalFlowHost(profile: p) { removed in
                     destroying = nil
                     if removed {
-                        if lastProfile == p.id.uuidString { lastProfile = "" }
-                        profiles.delete(p)
+                        forget(p)
                     }
                 }
             }
             .sheet(item: $editing) { ServerEditView(profile: $0) }
             .confirmationDialog("Remove this server?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                                 titleVisibility: .visible, presenting: deleting) { p in
-                Button("Remove \(p.displayName)", role: .destructive) { profiles.delete(p) }
+                Button("Remove \(p.displayName)", role: .destructive) { forget(p) }
             } message: { _ in Text("Its saved keys and token are deleted from this phone. The server itself isn't touched.") }
             .task {
                 // Reopen straight into the last server, like the web console staying signed in.
@@ -109,6 +109,13 @@ struct ServersView: View {
                 if let p = profiles.profiles.first(where: { $0.id.uuidString == lastProfile }), connection.state == .disconnected { start(p) }
             }
         }
+    }
+
+    /// Removes a server from this phone, and ends the connection (and its error) if it was the open one.
+    private func forget(_ p: ServerProfile) {
+        if lastProfile == p.id.uuidString { lastProfile = "" }
+        if connection.profile?.id == p.id { Task { await connection.disconnect() } }
+        profiles.delete(p)
     }
 
     private func start(_ p: ServerProfile) {
