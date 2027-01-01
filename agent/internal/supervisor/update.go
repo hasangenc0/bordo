@@ -259,8 +259,14 @@ func (s *Server) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
 				canRollback = true
 			}
 		}
-		if ierr == nil && comp.Key == "bordod" {
-			current = img.version()
+		if comp.Key == "bordod" {
+			// An update records the release it applied on the container. An image pulled as :latest
+			// carries no version tag, so a fresh server has no other way to know its version.
+			if v := in.labels()[labelVersion]; v != "" {
+				current = v
+			} else if ierr == nil {
+				current = img.version()
+			}
 		}
 		if m != nil {
 			t := m.Images[comp.Key]

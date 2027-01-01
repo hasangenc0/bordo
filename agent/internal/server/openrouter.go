@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -164,19 +165,42 @@ func (s *Server) handleLLMStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"provider": provider, "model": model,
-		"can_sign_in": s.publicHost() != "",
+		"can_sign_in": s.publicHost(r) != "",
 	})
 }
 
-func (s *Server) publicHost() string {
+// publicHost is the name OpenRouter sends the browser back to. It is BORDO_PUBLIC_HOSTNAME when that
+// is set. Otherwise it is the name the phone used to reach this server, when that is a real https
+// name: a server made by an older CLI never had the variable, but the request itself says where it
+// came in. Only a caller holding the agent token gets here, so the Host header is not attacker input.
+func (s *Server) publicHost(r *http.Request) string {
 	h := strings.TrimSpace(os.Getenv("BORDO_PUBLIC_HOSTNAME"))
 	h = strings.TrimPrefix(strings.TrimPrefix(h, "https://"), "http://")
-	return strings.Trim(h, "/")
+	h = strings.Trim(h, "/")
+	if h != "" || r == nil {
+		return h
+	}
+	viaHTTPS := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") || strings.Contains(r.Header.Get("Cf-Visitor"), `"https"`)
+	if !viaHTTPS {
+		return ""
+	}
+	host := r.Header.Get("X-Forwarded-Host")
+	if host == "" {
+		host = r.Host
+	}
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		host = name
+	}
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	if host == "" || !strings.Contains(host, ".") || net.ParseIP(host) != nil || host == "localhost" || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return ""
+	}
+	return host
 }
 
 // POST /llm/openrouter/start
 func (s *Server) handleOpenRouterStart(w http.ResponseWriter, r *http.Request) {
-	host := s.publicHost()
+	host := s.publicHost(r)
 	if host == "" {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "this server has no public address for OpenRouter to send you back to, so sign-in is not available. Paste an API key instead."})
 		return
