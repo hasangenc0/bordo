@@ -4,6 +4,15 @@ struct AgentError: LocalizedError {
     let status: Int
     let message: String
     var errorDescription: String? { message }
+
+    /// What to say when the answer carries no message of its own. A 502, 503 or 504 comes from the
+    /// tunnel in front of the agent, most often because the agent is restarting (an update, a restart).
+    static func fallback(_ status: Int) -> String {
+        switch status {
+        case 502, 503, 504: return "The server is not answering right now. It may be restarting. Try again in a moment."
+        default: return "Request failed (\(status))"
+        }
+    }
 }
 
 /// REST client for the agent (and, through its `/v1` passthrough, the control plane).
@@ -97,7 +106,7 @@ final class AgentClient: @unchecked Sendable {
             throw AgentError(status: 403, message: "Cloudflare Access refused the app. Check the Access client ID and secret for this server.")
         }
         guard (200..<300).contains(status) else {
-            let msg = json["error"].string ?? (status == 401 ? "The agent rejected the agent token. Compare it with BORDO_AGENT_TOKEN in the server's deploy .env." : "Request failed (\(status))")
+            let msg = json["error"].string ?? (status == 401 ? "The agent rejected the agent token. Compare it with BORDO_AGENT_TOKEN in the server's deploy .env." : AgentError.fallback(status))
             throw AgentError(status: status, message: msg)
         }
         return json

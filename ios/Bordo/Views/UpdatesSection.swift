@@ -27,13 +27,15 @@ struct UpdatesSection: View {
             Text("Updating downloads the new version and restarts Bordo's parts one by one. Chat drops for a few seconds. If the new version does not start, Bordo goes back to the old one by itself. Your apps and data are not touched.")
         }
         .task { await model.load() }
-        .confirmationDialog("Update Bordo?", isPresented: $confirmUpdate, titleVisibility: .visible) {
+        .alert("Update Bordo?", isPresented: $confirmUpdate) {
             Button("Update now") { Task { await model.apply() } }
+            Button("Cancel", role: .cancel) {}
         } message: {
             Text("The agent restarts, so the chat disconnects for a few seconds and any running task is interrupted.")
         }
-        .confirmationDialog("Go back to the previous version?", isPresented: $confirmRollback, titleVisibility: .visible) {
+        .alert("Go back to the previous version?", isPresented: $confirmRollback) {
             Button("Go back", role: .destructive) { Task { await model.rollback() } }
+            Button("Cancel", role: .cancel) {}
         } message: {
             Text("Bordo returns to the version it ran before the last update. The chat disconnects for a few seconds.")
         }
@@ -67,7 +69,7 @@ struct UpdatesSection: View {
     private func versionRow(_ s: UpdateStatus) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Bordo \(s.currentVersion.isEmpty ? "(version unknown)" : s.currentVersion)")
+                Text(s.currentVersion.isEmpty ? "Bordo" : "Bordo \(s.currentVersion)")
                 if s.updateAvailable && !s.latestVersion.isEmpty {
                     Text("New version \(s.latestVersion) is ready").font(.caption).foregroundStyle(.secondary)
                 }

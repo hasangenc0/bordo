@@ -146,3 +146,34 @@ func TestOpenRouterCallbackIsPublicButTheRestIsNot(t *testing.T) {
 		}
 	}
 }
+
+// A server made by an older CLI has no BORDO_PUBLIC_HOSTNAME. The name the phone used to reach it
+// is then the return address, as long as it is a real name reached over https.
+func TestOpenRouterFallsBackToTheNameTheRequestCameIn(t *testing.T) {
+	s, _ := orTestServer(t, func(w http.ResponseWriter, r *http.Request) {})
+	t.Setenv("BORDO_PUBLIC_HOSTNAME", "")
+	req := func(host, proto string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/llm/openrouter/start", nil)
+		r.Host = host
+		if proto != "" {
+			r.Header.Set("X-Forwarded-Proto", proto)
+		}
+		return r
+	}
+	for _, c := range []struct{ host, proto, want string }{
+		{"agent.example.com", "https", "agent.example.com"},
+		{"Agent.Example.com:443", "https", "agent.example.com"},
+		{"agent.example.com", "", ""},     // not https
+		{"localhost:7402", "https", ""},   // not a public name
+		{"203.0.113.7:7402", "https", ""}, // an address, not a name
+		{"bordo-agent:7402", "https", ""}, // an internal name
+	} {
+		if got := s.publicHost(req(c.host, c.proto)); got != c.want {
+			t.Errorf("host %q proto %q: got %q, want %q", c.host, c.proto, got, c.want)
+		}
+	}
+	t.Setenv("BORDO_PUBLIC_HOSTNAME", "set.example.com")
+	if got := s.publicHost(req("other.example.com", "https")); got != "set.example.com" {
+		t.Errorf("the setting wins over the request, got %q", got)
+	}
+}

@@ -13,7 +13,7 @@ struct CatalogAddError: LocalizedError, Equatable {
 
     /// Builds the error from the agent's answer. Pure, so a test can feed it a 409 body.
     static func from(status: Int, json: JSON) -> CatalogAddError {
-        let message = json["error"].string ?? (status == 401 ? "The agent rejected the agent token." : "Request failed (\(status))")
+        let message = json["error"].string ?? (status == 401 ? "The agent rejected the agent token." : AgentError.fallback(status))
         return CatalogAddError(status: status, message: message, code: json["code"].string.flatMap { $0.isEmpty ? nil : $0 })
     }
 }
