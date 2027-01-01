@@ -41,5 +41,7 @@ enum RemovalStep: Equatable { case confirm, removing(SetupProgress), done, faile
 
 @MainActor protocol ServerRemovalModel: ObservableObject {
     var step: RemovalStep { get }
+    /// For a server that is broken or already gone from the cloud: forget it on this phone without deleting anything in Hetzner or Cloudflare.
+    func forgetOnThisPhone()
     func remove() async                              // deletes server, firewall, tunnel, DNS record, paired profile; needs Hetzner token + Cloudflare token (prompting via the same models if absent)
 }

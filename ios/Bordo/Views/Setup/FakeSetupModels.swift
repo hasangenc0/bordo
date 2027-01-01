@@ -66,6 +66,8 @@ final class FakeServerRemovalModel: ServerRemovalModel {
 
     init(step: RemovalStep = .confirm) { self.step = step }
 
+    func forgetOnThisPhone() { calls.append("forget") }
+
     func remove() async {
         calls.append("remove")
         step = .removing(SetupProgress(label: "Removing your server", fraction: 0.5))

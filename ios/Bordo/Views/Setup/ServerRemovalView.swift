@@ -9,6 +9,7 @@ struct ServerRemovalView<M: ServerRemovalModel>: View {
     let close: (_ removed: Bool) -> Void
 
     @State private var busy = false
+    @State private var confirmForget = false
 
     var body: some View {
         NavigationStack {
@@ -82,6 +83,20 @@ struct ServerRemovalView<M: ServerRemovalModel>: View {
                 .buttonStyle(.primary).disabled(busy)
             }
             Button("Close") { close(false) }.buttonStyle(.soft)
+            // A way out for a server that is beyond saving from here (already deleted in Hetzner, a
+            // Cloudflare account that is gone). The server is not deleted: the user is told so.
+            VStack(alignment: .leading, spacing: 8) {
+                Button("Remove from this phone only", role: .destructive) { confirmForget = true }
+                    .font(.subheadline)
+                Text("Only forgets the server here. Anything still in Hetzner or Cloudflare keeps running and keeps costing money until you delete it there.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .alert("Remove from this phone only?", isPresented: $confirmForget) {
+                Button("Remove from this phone", role: .destructive) { model.forgetOnThisPhone(); close(true) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("The server, firewall, tunnel and web address are not deleted. Check Hetzner and Cloudflare afterwards.")
+            }
         }
     }
 

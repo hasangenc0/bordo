@@ -535,6 +535,16 @@ final class ServerRemovalTests: XCTestCase {
         XCTAssertTrue(h.states.all().isEmpty)
     }
 
+    func testForgettingOnThisPhoneLeavesTheCloudAloneAndClearsTheRecord() async throws {
+        let h = SetupHarness()
+        let pid = await setUpServer(h)
+        let r = ServerRemovalCoordinator(profileID: pid, environment: h.env())
+        r.forgetOnThisPhone()
+        XCTAssertTrue(h.states.all().isEmpty, "the setup record is gone")
+        XCTAssertEqual(h.cloud.servers.count, 1, "nothing in Hetzner is deleted")
+        XCTAssertEqual(h.cloud.tunnels.count, 1, "nothing in Cloudflare is deleted")
+    }
+
     func testPromptsForMissingTokens() async throws {
         let h = SetupHarness()
         let pid = await setUpServer(h)
