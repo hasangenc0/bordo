@@ -63,8 +63,11 @@ final class GitHubConnectModel: ObservableObject {
             Self.pending = nil
             if s.connected {
                 phase = .connected(login: s.login, warning: s.tokenValid == false ? "GitHub no longer accepts the saved token. Connect again." : nil)
-                // A flow was recorded and GitHub is connected now: it finished while the app was away.
-                if hadFlow { await onConnected?() }
+                // Connected: make sure the chat agent has GitHub too (once, never against a "no" the person
+                // gave). It covers a flow that finished while the app was away and a login made elsewhere,
+                // such as in the chat or with the CLI.
+                _ = hadFlow
+                await onConnected?()
             } else {
                 phase = .idle
             }

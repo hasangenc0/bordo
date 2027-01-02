@@ -66,9 +66,16 @@ final class ModelLoginModel: ObservableObject {
     }
 
     func load() async {
-        do { phase = .ready(try await api.llmStatus()) }
-        catch let e as AgentError where e.status == 404 { phase = .unsupported }
-        catch { phase = .failed(error.localizedDescription) }
+        // A 404 can come from the tunnel while the agent restarts, not only from an old agent. Look a
+        // couple more times before telling the person to update.
+        for attempt in 0..<3 {
+            do { phase = .ready(try await api.llmStatus()); return }
+            catch let e as AgentError where e.status == 404 {
+                if attempt < 2 { await sleep(2); continue }
+                phase = .unsupported
+            } catch { phase = .failed(error.localizedDescription) }
+            return
+        }
     }
 
     func signIn() async {

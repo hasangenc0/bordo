@@ -26,6 +26,35 @@ final class ModelLoginTests: XCTestCase {
         XCTAssertEqual(m.phase, .ready(status("openrouter")))
     }
 
+    @MainActor func testATransient404WhileTheAgentRestartsIsNotTreatedAsAnOldServer() async {
+        final class Flaky: ModelLoginAPI, @unchecked Sendable {
+            var calls = 0
+            func llmStatus() async throws -> LLMStatus {
+                calls += 1
+                if calls < 3 { throw AgentError(status: 404, message: "Not found") }
+                return LLMStatus(provider: "none", model: "m", canSignIn: true)
+            }
+            func openRouterStart() async throws -> URL { URL(string: "https://openrouter.ai")! }
+            func openRouterDisconnect() async throws -> LLMStatus { LLMStatus(provider: "none", model: "", canSignIn: true) }
+        }
+        let api = Flaky()
+        let m = ModelLoginModel(api: api, open: { _ in }, sleep: { _ in })
+        await m.load()
+        XCTAssertEqual(m.phase, .ready(LLMStatus(provider: "none", model: "m", canSignIn: true)))
+        XCTAssertEqual(api.calls, 3)
+    }
+
+    @MainActor func testAServerThatKeeps404ingIsReportedAsNeedingAnUpdate() async {
+        final class Old: ModelLoginAPI, @unchecked Sendable {
+            func llmStatus() async throws -> LLMStatus { throw AgentError(status: 404, message: "Not found") }
+            func openRouterStart() async throws -> URL { URL(string: "https://openrouter.ai")! }
+            func openRouterDisconnect() async throws -> LLMStatus { LLMStatus(provider: "none", model: "", canSignIn: true) }
+        }
+        let m = ModelLoginModel(api: Old(), open: { _ in }, sleep: { _ in })
+        await m.load()
+        XCTAssertEqual(m.phase, .unsupported)
+    }
+
     @MainActor func testGivesUpWithAMessageWhenTheSignInNeverFinishes() async {
         let api = FakeAPI()
         api.statuses = [status("none")]
