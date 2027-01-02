@@ -31,7 +31,7 @@ func connectionsStatusTool(cp *CPClient, cf *cfClient, hc *hcClient) *Tool {
 					GithubConnected bool `json:"github_connected"`
 				}
 				if json.Unmarshal(raw, &st) == nil {
-					out["github"] = map[string]any{"connected": st.GithubConnected, "fix": "the user runs `bordo github login`"}
+					out["github"] = map[string]any{"connected": st.GithubConnected, "fix": "call service_connect (service=github, action=start) and give the user the link and code"}
 				}
 			}
 			if raw, err := cp.Get(ctx, "/v1/regions"); err == nil {

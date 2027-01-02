@@ -95,11 +95,14 @@ final class CloudflareReconnectModel: ObservableObject {
     @Published private(set) var phase: Phase = .loading
     private let api: any CloudflareReconnectAPI
     private let makeReconnector: @MainActor (any CloudflareReconnectAPI) -> CloudflareReconnector
+    private let sleep: @Sendable (TimeInterval) async -> Void
     private var hostname = ""
 
-    init(api: any CloudflareReconnectAPI, makeReconnector: @escaping @MainActor (any CloudflareReconnectAPI) -> CloudflareReconnector = CloudflareReconnectModel.live) {
+    init(api: any CloudflareReconnectAPI, makeReconnector: @escaping @MainActor (any CloudflareReconnectAPI) -> CloudflareReconnector = CloudflareReconnectModel.live,
+         sleep: @escaping @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }) {
         self.api = api
         self.makeReconnector = makeReconnector
+        self.sleep = sleep
     }
 
     /// The wiring the app uses: the Keychain token store, the system sign-in sheet and the real Cloudflare API.
@@ -115,14 +118,20 @@ final class CloudflareReconnectModel: ObservableObject {
     }
 
     func load() async {
-        do {
-            let s = try await api.cloudflareStatus()
-            hostname = s.hostname
-            phase = s.connected ? .connected(source: s.source) : .notConnected
-        } catch let e as AgentError where e.status == 404 {
-            phase = .unsupported
-        } catch {
-            phase = .failed(error.localizedDescription)
+        // A 404 can come from the tunnel while the agent restarts, not only from an old agent. Look a
+        // couple more times before telling the person to update.
+        for attempt in 0..<3 {
+            do {
+                let s = try await api.cloudflareStatus()
+                hostname = s.hostname
+                phase = s.connected ? .connected(source: s.source) : .notConnected
+            } catch let e as AgentError where e.status == 404 {
+                if attempt < 2 { await sleep(2); continue }
+                phase = .unsupported
+            } catch {
+                phase = .failed(error.localizedDescription)
+            }
+            return
         }
     }
 

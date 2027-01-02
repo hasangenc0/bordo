@@ -69,6 +69,8 @@ type updater struct {
 	cached   *release.Manifest
 	cachedAt time.Time
 	cacheErr string
+	// lastGood is the newest manifest that loaded, served when a later fetch fails.
+	lastGood *release.Manifest
 }
 
 func newUpdater(cfg Config) *updater {
@@ -173,25 +175,50 @@ func errJSON(w http.ResponseWriter, code int, msg string) {
 
 // ---- manifest ----
 
+// manifestErrTTL is how long a failed fetch is remembered. A release server that was unreachable for
+// a moment (the network coming back after a restart) must not be reported for a whole minute.
+const manifestErrTTL = 10 * time.Second
+
+// manifestRetryWait is the pause before the one retry. A variable so tests do not wait.
+var manifestRetryWait = 2 * time.Second
+
 func (s *Server) manifest(ctx context.Context, fresh bool) (*release.Manifest, error) {
 	s.upd.mu.Lock()
-	if !fresh && s.upd.cachedAt.Add(manifestTTL).After(s.now()) && !s.upd.cachedAt.IsZero() {
-		m, e := s.upd.cached, s.upd.cacheErr
-		s.upd.mu.Unlock()
-		if e != "" {
-			return nil, errors.New(e)
+	if !fresh && !s.upd.cachedAt.IsZero() {
+		ttl := manifestTTL
+		if s.upd.cacheErr != "" {
+			ttl = manifestErrTTL
 		}
-		return m, nil
+		if s.upd.cachedAt.Add(ttl).After(s.now()) {
+			m, e := s.upd.cached, s.upd.cacheErr
+			s.upd.mu.Unlock()
+			if e != "" {
+				return nil, errors.New(e)
+			}
+			return m, nil
+		}
 	}
 	s.upd.mu.Unlock()
 	m, err := release.Fetch(ctx, s.upd.hc, s.upd.manifestURL)
-	s.upd.mu.Lock()
-	s.upd.cached, s.upd.cachedAt, s.upd.cacheErr = m, s.now(), ""
-	if err != nil {
-		s.upd.cacheErr = err.Error()
+	if err != nil && ctx.Err() == nil {
+		// One more try: the first request after a restart often fails while DNS and routes settle.
+		time.Sleep(manifestRetryWait)
+		m, err = release.Fetch(ctx, s.upd.hc, s.upd.manifestURL)
 	}
-	s.upd.mu.Unlock()
-	return m, err
+	s.upd.mu.Lock()
+	defer s.upd.mu.Unlock()
+	if err != nil {
+		// Keep the last manifest that did load: a release that was known a minute ago is still the
+		// release, and "could not look for a new version" on a server that just looked is noise.
+		if s.upd.lastGood != nil && !fresh {
+			s.upd.cached, s.upd.cachedAt, s.upd.cacheErr = s.upd.lastGood, s.now(), ""
+			return s.upd.lastGood, nil
+		}
+		s.upd.cached, s.upd.cachedAt, s.upd.cacheErr = nil, s.now(), err.Error()
+		return nil, err
+	}
+	s.upd.cached, s.upd.cachedAt, s.upd.cacheErr, s.upd.lastGood = m, s.now(), "", m
+	return m, nil
 }
 
 // supervisorOK reports whether this supervisor is new enough for the release.

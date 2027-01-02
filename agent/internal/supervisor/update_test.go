@@ -1038,3 +1038,43 @@ func TestServiceWithoutHealthCheckMustSettle(t *testing.T) {
 		t.Fatalf("%v", u)
 	}
 }
+
+func TestManifestSurvivesOneFailedFetchAndKeepsTheLastGoodOne(t *testing.T) {
+	manifestRetryWait = 0
+	t.Cleanup(func() { manifestRetryWait = 2 * time.Second })
+	e := newUpdEnv(t)
+	if st := e.status(t); st["latest_version"] != "v1.4.0" {
+		t.Fatalf("first load: %v", st)
+	}
+	// The release server goes away and the cache has expired: the last good release is still served.
+	e.rel.mu.Lock()
+	e.rel.code = 503
+	e.rel.mu.Unlock()
+	e.s.upd.mu.Lock()
+	e.s.upd.cachedAt = time.Now().Add(-time.Hour)
+	e.s.upd.mu.Unlock()
+	st := e.status(t)
+	if st["latest_version"] != "v1.4.0" || st["manifest_error"] != nil {
+		t.Fatalf("a failed fetch should fall back to the last good release, got %v", st)
+	}
+}
+
+func TestManifestFailureBeforeAnyGoodLoadIsReportedAndShortLived(t *testing.T) {
+	manifestRetryWait = 0
+	t.Cleanup(func() { manifestRetryWait = 2 * time.Second })
+	e := newUpdEnv(t)
+	e.rel.mu.Lock()
+	e.rel.code = 503
+	e.rel.mu.Unlock()
+	if st := e.status(t); st["manifest_error"] == nil {
+		t.Fatalf("with nothing loaded yet the error must be shown: %v", st)
+	}
+	// The error is remembered for seconds, not the whole manifest TTL.
+	e.rel.set(goodRelease())
+	e.s.upd.mu.Lock()
+	e.s.upd.cachedAt = time.Now().Add(-manifestErrTTL - time.Second)
+	e.s.upd.mu.Unlock()
+	if st := e.status(t); st["manifest_error"] != nil || st["latest_version"] != "v1.4.0" {
+		t.Fatalf("after the error TTL the release server is asked again: %v", st)
+	}
+}

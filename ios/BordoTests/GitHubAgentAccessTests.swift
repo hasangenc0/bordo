@@ -49,6 +49,33 @@ final class GitHubAgentAccessTests: XCTestCase {
 
     private func adds(_ api: FakeConnectAPI) -> Int { api.calls.filter { $0 == "addCatalog:github" }.count }
 
+    // MARK: Already connected elsewhere (the chat, the CLI)
+
+    func testAnExistingGitHubLoginGivesTheAgentAccessWithoutAFlowOnThisPhone() async {
+        let api = FakeConnectAPI(), w = World(); wire(api, w)
+        api.githubStatusFn = { GitHubStatus(connected: true, deviceReady: true, login: "octocat") }
+        let (access, _) = makeAccess(api)
+        let gh = GitHubConnectModel(api: api, sleep: noWait)
+        gh.onConnected = { await access.autoEnableAfterConnect() }
+        await gh.load()
+        XCTAssertTrue(access.isOn, "connected and never declined: the switch is on by itself")
+        XCTAssertEqual(adds(api), 1)
+        await gh.load(); await gh.load()
+        XCTAssertEqual(adds(api), 1, "refreshing does not add it again")
+    }
+
+    func testAPersonWhoSwitchedItOffStaysOff() async {
+        let api = FakeConnectAPI(), w = World(); wire(api, w)
+        api.githubStatusFn = { GitHubStatus(connected: true, deviceReady: true, login: "octocat") }
+        let flag = Flag(); flag.value = true
+        let (access, _) = makeAccess(api, flag: flag)
+        let gh = GitHubConnectModel(api: api, sleep: noWait)
+        gh.onConnected = { await access.autoEnableAfterConnect() }
+        await gh.load()
+        XCTAssertFalse(access.isOn)
+        XCTAssertEqual(adds(api), 0)
+    }
+
     // MARK: Connecting adds access once
 
     func testBrowserConnectAddsTheAgentServerOnceAndNotAgainOnRefresh() async {
