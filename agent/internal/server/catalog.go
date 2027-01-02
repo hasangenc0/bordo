@@ -1,11 +1,13 @@
 package server
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"sort"
 	"strings"
@@ -265,4 +267,29 @@ func (i *integrations) catalogAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	i.log.Info("integrations: catalog server added", "server", e.ID, "auth", e.Auth)
 	writeJSON(w, http.StatusCreated, v)
+}
+
+// enableGitHubForAgent adds the catalog's GitHub server, which signs in with Bordo's own GitHub
+// login, exactly as the app's switch does. Already being there is fine. service_connect calls it
+// when a sign-in finishes, so the chat agent has its GitHub tools without anyone visiting Settings.
+func (s *Server) enableGitHubForAgent(ctx context.Context) error {
+	if s.integ == nil {
+		return errors.New("integrations are unavailable")
+	}
+	req := httptest.NewRequest(http.MethodPost, "/integrations/mcp/catalog", strings.NewReader(`{"id":"github"}`)).WithContext(ctx)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	s.integ.catalogAdd(rec, req)
+	switch rec.Code {
+	case http.StatusOK, http.StatusCreated, http.StatusConflict:
+		return nil
+	}
+	var e struct {
+		Error string `json:"error"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &e)
+	if e.Error == "" {
+		e.Error = fmt.Sprintf("HTTP %d", rec.Code)
+	}
+	return errors.New(e.Error)
 }

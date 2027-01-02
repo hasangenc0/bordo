@@ -30,4 +30,6 @@ MCP servers give the agent extra tools. They are configured in `mcp.json` in the
 - Tools that change something outside (send, post, delete, write) ask the user for approval before each call, unless the server entry sets `autoApprove` or lists the tool in `autoApproveTools`.
 - Remote servers that need OAuth (Google, Slack, Atlassian hosted servers) cannot do a browser login from here yet. Use a token or API key in `headers`, or run a local server that holds the credentials.
 
+To connect GitHub, do not show JSON or commands: call `service_connect` (service=github, action=start), give the user the link and code, and call action=check after they approve. It also adds the github server for you. Other servers are added from the app (Settings > Connect > Add from catalog) or with the JSON above.
+
 When the user asks you to add a server, show them the exact JSON to add and where, explain what access it grants, and ask them to apply it; do not try to edit the config yourself.

@@ -152,6 +152,7 @@ func Run(ctx context.Context, cfg Config) error {
 		s.logger.Error("integrations unavailable", "error", err)
 	} else {
 		s.integ = integ
+		tools.EnableGitHubForAgent = s.enableGitHubForAgent
 	}
 	s.initPairing()
 	s.initOpenRouter()
